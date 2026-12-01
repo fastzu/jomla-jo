@@ -1,5 +1,17 @@
-.vs/ 
+.vs/
 .dart_tool/
 build/
 .flutter-plugins
 .flutter-plugins-dependencies
+.idea/
+*.ipa
+
+# Secrets & local environment files (NEVER commit)
+.env
+.env.*
+!.env.example.json
+*.jks
+*.keystore
+key.properties
+GoogleService-Info.plist
+google-services.json
