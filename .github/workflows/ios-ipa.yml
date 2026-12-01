@@ -1,9 +1,9 @@
-name: Build Flutter iOS IPA
+name: Build Flutter iOS IPA (Unsigned)
 
 on:
   push:
     branches: [ main ]
-  workflow_dispatch: # Allows you to trigger the build manually from GitHub
+  workflow_dispatch: # Allows manual trigger from GitHub Actions tab
 
 jobs:
   build-ios:
@@ -21,6 +21,18 @@ jobs:
 
       - name: Install Flutter dependencies
         run: flutter pub get
+
+      - name: Cache CocoaPods
+        uses: actions/cache@v4
+        with:
+          path: ios/Pods
+          key: ${{ runner.os }}-pods-${{ hashFiles('ios/Podfile.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-pods-
+
+      - name: Install CocoaPods dependencies
+        working-directory: ios
+        run: pod install --repo-update
 
       - name: Build iOS (No Codesign)
         run: flutter build ios --release --no-codesign
