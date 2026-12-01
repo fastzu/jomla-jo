@@ -1,0 +1,38 @@
+name: jomla_jo
+description: "جُملة (Jomla.jo) - منصة الجملة الأردنية B2B بين أصحاب المحلات ومستودعات الجملة."
+publish_to: 'none'
+
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  material_ui: ^1.1.0
+  cupertino_icons: ^1.0.8
+  supabase_flutter: ^2.8.4
+  provider: ^6.1.2
+  google_fonts: ^6.2.1
+  shared_preferences: ^2.3.3
+  image_picker: ^1.1.2
+  file_picker: ^8.1.7
+  excel: ^4.0.6
+  url_launcher: ^6.3.1
+  pdf: ^3.11.1
+  printing: ^5.13.4
+  qr_flutter: ^4.1.0
+  intl: any
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/logo/

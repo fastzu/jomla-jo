@@ -1,0 +1,3 @@
+C:/Users/ayed/.gemini/antigravity/scratch/jomla_jo/windows/out/build/x64-debug/pdfium-download/CMakeFiles/pdfium-download.dir
+C:/Users/ayed/.gemini/antigravity/scratch/jomla_jo/windows/out/build/x64-debug/pdfium-download/CMakeFiles/edit_cache.dir
+C:/Users/ayed/.gemini/antigravity/scratch/jomla_jo/windows/out/build/x64-debug/pdfium-download/CMakeFiles/rebuild_cache.dir

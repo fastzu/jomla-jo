@@ -1,0 +1,14 @@
+# Target labels
+ pdfium-download
+# Source files and their labels
+C:/Users/ayed/.gemini/antigravity/scratch/jomla_jo/windows/out/build/x64-debug/pdfium-download/CMakeFiles/pdfium-download
+C:/Users/ayed/.gemini/antigravity/scratch/jomla_jo/windows/out/build/x64-debug/pdfium-download/CMakeFiles/pdfium-download.rule
+C:/Users/ayed/.gemini/antigravity/scratch/jomla_jo/windows/out/build/x64-debug/pdfium-download/CMakeFiles/pdfium-download-complete.rule
+C:/Users/ayed/.gemini/antigravity/scratch/jomla_jo/windows/out/build/x64-debug/pdfium-download/pdfium-download-prefix/src/pdfium-download-stamp/pdfium-download-build.rule
+C:/Users/ayed/.gemini/antigravity/scratch/jomla_jo/windows/out/build/x64-debug/pdfium-download/pdfium-download-prefix/src/pdfium-download-stamp/pdfium-download-configure.rule
+C:/Users/ayed/.gemini/antigravity/scratch/jomla_jo/windows/out/build/x64-debug/pdfium-download/pdfium-download-prefix/src/pdfium-download-stamp/pdfium-download-download.rule
+C:/Users/ayed/.gemini/antigravity/scratch/jomla_jo/windows/out/build/x64-debug/pdfium-download/pdfium-download-prefix/src/pdfium-download-stamp/pdfium-download-install.rule
+C:/Users/ayed/.gemini/antigravity/scratch/jomla_jo/windows/out/build/x64-debug/pdfium-download/pdfium-download-prefix/src/pdfium-download-stamp/pdfium-download-mkdir.rule
+C:/Users/ayed/.gemini/antigravity/scratch/jomla_jo/windows/out/build/x64-debug/pdfium-download/pdfium-download-prefix/src/pdfium-download-stamp/pdfium-download-patch.rule
+C:/Users/ayed/.gemini/antigravity/scratch/jomla_jo/windows/out/build/x64-debug/pdfium-download/pdfium-download-prefix/src/pdfium-download-stamp/pdfium-download-test.rule
+C:/Users/ayed/.gemini/antigravity/scratch/jomla_jo/windows/out/build/x64-debug/pdfium-download/pdfium-download-prefix/src/pdfium-download-stamp/pdfium-download-update.rule
