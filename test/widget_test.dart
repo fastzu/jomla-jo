@@ -2,6 +2,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:jomla_jo/core/config/supabase_config.dart';
 import 'package:jomla_jo/core/utils/jod_formatter.dart';
 import 'package:jomla_jo/core/utils/whatsapp_helper.dart';
+import 'package:jomla_jo/models/category.dart';
+import 'package:jomla_jo/services/excel_import_service.dart';
 
 void main() {
   group('JOD 3-Decimal Arithmetic & Formatting', () {
@@ -59,6 +61,50 @@ void main() {
         ),
         5.000,
       );
+    });
+  });
+
+  group('Excel Bulk Import & Template Round-Trip', () {
+    test('generates valid xlsx template and parses all sample products cleanly',
+        () {
+      final bytes = ExcelImportService.buildTemplateXlsx();
+      expect(bytes.isNotEmpty, true);
+
+      final categories = [
+        CategoryModel(
+          id: 'cat-kitchen',
+          nameAr: 'مستلزمات مطبخ',
+          slug: 'kitchen',
+          createdAt: DateTime(2026),
+        ),
+        CategoryModel(
+          id: 'cat-linens',
+          nameAr: 'بياضات ومفروشات',
+          slug: 'linens',
+          createdAt: DateTime(2026),
+        ),
+      ];
+
+      final result = ExcelImportService.parseFile(
+        bytes: bytes,
+        fileName: 'jomla_products_template.xlsx',
+        wholesalerId: 'wholesaler-123',
+        categories: categories,
+      );
+
+      expect(result.errors, isEmpty);
+      expect(result.validProducts.length, 2);
+      expect(result.validProducts.first.pricePerUnit, 18.500);
+      expect(result.validProducts.first.categoryId, 'cat-kitchen');
+      expect(result.validProducts.last.categoryId, 'cat-linens');
+    });
+  });
+
+  group('Security Config Check', () {
+    test('does not hardcode Supabase credentials in Dart source', () {
+      // Without --dart-define, both must be empty strings (never hardcoded).
+      expect(SupabaseConfig.url, isEmpty);
+      expect(SupabaseConfig.anonKey, isEmpty);
     });
   });
 }

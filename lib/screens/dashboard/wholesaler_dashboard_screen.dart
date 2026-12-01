@@ -1,6 +1,7 @@
 import 'dart:typed_data';
-import 'package:material_ui/material_ui.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import '../../core/config/supabase_config.dart';
 import '../../core/theme/app_theme.dart';
@@ -8,12 +9,18 @@ import '../../core/utils/jod_formatter.dart';
 import '../../core/utils/whatsapp_helper.dart';
 import '../../models/order.dart';
 import '../../models/product.dart';
+import '../../models/profile.dart';
+import '../../services/excel_import_service.dart';
 import '../../state/app_state.dart';
 import '../../widgets/animated_containers.dart';
+import '../auth/auth_screen.dart';
 import '../documents/packing_slip_preview_screen.dart';
+import '../wholesaler/wholesaler_profile_screen.dart';
 
 class WholesalerDashboardScreen extends StatefulWidget {
-  const WholesalerDashboardScreen({super.key});
+  final VoidCallback onOpenCart;
+
+  const WholesalerDashboardScreen({super.key, required this.onOpenCart});
 
   @override
   State<WholesalerDashboardScreen> createState() =>
@@ -45,6 +52,222 @@ class _WholesalerDashboardScreenState extends State<WholesalerDashboardScreen>
     );
   }
 
+  void _openEditProfileDialog(UserProfile profile) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _EditWholesalerProfileSheet(profile: profile),
+    );
+  }
+
+  Future<void> _downloadExcelTemplate() async {
+    try {
+      final bytes = ExcelImportService.buildTemplateXlsx();
+      final savedPath = await FilePicker.platform.saveFile(
+        dialogTitle: 'حفظ قالب إكسل لمنتجات جُملة',
+        fileName: 'jomla_products_template.xlsx',
+        type: FileType.custom,
+        allowedExtensions: ['xlsx'],
+        bytes: bytes,
+      );
+      if (!mounted) return;
+      if (savedPath != null || bytes.isNotEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+                'تم تجهيز قالب الإكسل (jomla_products_template.xlsx). عبّئ منتجاتك ثم اضغط "استيراد من إكسل".'),
+            backgroundColor: JomlaColors.success,
+          ),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('تعذر حفظ قالب الإكسل: $e'),
+          backgroundColor: JomlaColors.danger,
+        ),
+      );
+    }
+  }
+
+  Future<void> _pickAndImportExcel() async {
+    final state = context.read<AppState>();
+    final profile = state.currentProfile;
+    if (profile == null) return;
+
+    final result = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['xlsx', 'csv'],
+      withData: true,
+    );
+    if (result == null || result.files.isEmpty) return;
+
+    final file = result.files.first;
+    final bytes = file.bytes;
+    if (bytes == null) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('تعذر قراءة محتوى الملف المختار.'),
+          backgroundColor: JomlaColors.danger,
+        ),
+      );
+      return;
+    }
+
+    final parsed = ExcelImportService.parseFile(
+      bytes: bytes,
+      fileName: file.name,
+      wholesalerId: profile.id,
+      categories: state.categories,
+    );
+
+    if (!mounted) return;
+    _showExcelPreviewDialog(file.name, parsed);
+  }
+
+  void _showExcelPreviewDialog(String fileName, ExcelImportResult parsed) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Row(
+          children: [
+            const Icon(Icons.table_view_rounded, color: JomlaColors.oceanBlue),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'معاينة استيراد إكسل ($fileName)',
+                style:
+                    const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+              ),
+            ),
+          ],
+        ),
+        content: SizedBox(
+          width: 560,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                StatusPill(
+                  text:
+                      'منتجات جاهزة للنشر: ${parsed.validProducts.length} | أخطاء: ${parsed.errors.length}',
+                  color: parsed.validProducts.isNotEmpty
+                      ? JomlaColors.success
+                      : JomlaColors.danger,
+                ),
+                if (parsed.errors.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: JomlaColors.dangerSoft,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: parsed.errors
+                          .take(5)
+                          .map((e) => Text(
+                                '• $e',
+                                style: const TextStyle(
+                                  color: JomlaColors.danger,
+                                  fontSize: 12,
+                                ),
+                              ))
+                          .toList(),
+                    ),
+                  ),
+                ],
+                if (parsed.validProducts.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  const Text(
+                    'المنتجات التي ستُنشر مباشرة على بروفايلك:',
+                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                  ),
+                  const SizedBox(height: 6),
+                  ...parsed.validProducts.take(10).map(
+                        (p) => ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          leading: const Icon(Icons.check_circle_outline,
+                              color: JomlaColors.success, size: 19),
+                          title: Text(
+                            p.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                fontWeight: FontWeight.w700, fontSize: 13),
+                          ),
+                          subtitle: Text(
+                            '${p.unitType} • MOQ: ${p.moq} • المخزون: ${p.stockQuantity}',
+                            style: const TextStyle(fontSize: 11.5),
+                          ),
+                          trailing: Text(
+                            JodFormatter.format(p.pricePerUnit),
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w800,
+                              color: JomlaColors.oceanBlue,
+                            ),
+                          ),
+                        ),
+                      ),
+                  if (parsed.validProducts.length > 10)
+                    Text(
+                      '... و ${parsed.validProducts.length - 10} منتج آخر',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: JomlaColors.textSecondary,
+                      ),
+                    ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('إلغاء'),
+          ),
+          if (parsed.validProducts.isNotEmpty)
+            ElevatedButton.icon(
+              onPressed: () async {
+                Navigator.pop(ctx);
+                try {
+                  final count = await context
+                      .read<AppState>()
+                      .bulkImportProducts(parsed.validProducts);
+                  if (!mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(
+                          'تم نشر $count منتج من الإكسل على بروفايلك بنجاح!'),
+                      backgroundColor: JomlaColors.success,
+                    ),
+                  );
+                } catch (e) {
+                  if (!mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text('فشل رفع المنتجات: $e'),
+                      backgroundColor: JomlaColors.danger,
+                    ),
+                  );
+                }
+              },
+              icon: const Icon(Icons.cloud_upload_rounded, size: 18),
+              label: Text('نشر ${parsed.validProducts.length} منتج بكبسة زر'),
+            ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
@@ -71,19 +294,56 @@ class _WholesalerDashboardScreenState extends State<WholesalerDashboardScreen>
                   ),
                   const SizedBox(height: 6),
                   const Text(
-                    'هذه الصفحة مخصصة لحسابات تجار الجملة المعتمدين لإدارة المنتجات والطلبات الفرعية.',
+                    'هذه الصفحة مخصصة لحسابات تجار الجملة المعتمدين لإدارة بروفايل المستودع، استيراد المنتجات من إكسل، ومتابعة الطلبات الفرعية.',
                     textAlign: TextAlign.center,
                     style: TextStyle(color: JomlaColors.textSecondary),
                   ),
-                  if (state.isSeedMode) ...[
+                  if (profile == null) ...[
                     const SizedBox(height: 16),
                     ElevatedButton.icon(
-                      onPressed: () => state.switchDemoAccount('wholesaler'),
-                      icon: const Icon(Icons.warehouse_rounded),
-                      label: const Text(
-                          'معاينة فورية بحساب مستودعات سحاب (Seed Mode)'),
+                      onPressed: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => const AuthScreen(),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.login_rounded),
+                      label: const Text('تسجيل الدخول بحساب تاجر جملة'),
                     ),
                   ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    if (!profile.isVerified && !profile.isAdmin) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 480),
+            child: JomlaCard(
+              color: JomlaColors.warningSoft,
+              child: const Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.hourglass_top_rounded,
+                      size: 48, color: JomlaColors.warning),
+                  SizedBox(height: 12),
+                  Text(
+                    'حساب المستودع قيد المراجعة والتوثيق',
+                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+                  ),
+                  SizedBox(height: 6),
+                  Text(
+                    'فور اعتماد رخصة المهن من قبل إدارة جُملة ستتمكن من نشر منتجاتك واستيراد ملفات الإكسل.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: JomlaColors.textSecondary),
+                  ),
                 ],
               ),
             ),
@@ -107,44 +367,88 @@ class _WholesalerDashboardScreenState extends State<WholesalerDashboardScreen>
 
     return Column(
       children: [
-        // Top Header + KPI Cards
+        // Top Header + Actions (Excel Import, Template, Profile) + KPI Cards
         Container(
           color: JomlaColors.surface,
           padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
           child: Center(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 1100),
+              constraints: const BoxConstraints(maxWidth: 1120),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Row(
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 10,
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'لوحة تاجر الجملة — ${profile.businessName}',
-                              style: const TextStyle(
-                                fontSize: 18,
-                                fontWeight: FontWeight.w800,
-                                color: JomlaColors.navyDark,
-                              ),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'لوحة تاجر الجملة — ${profile.businessName}',
+                            style: const TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w800,
+                              color: JomlaColors.navyDark,
                             ),
-                            Text(
-                              '${profile.city} • الحد الأدنى للطلب: ${JodFormatter.format(profile.minOrderAmount)}',
-                              style: const TextStyle(
-                                fontSize: 12.5,
-                                color: JomlaColors.textSecondary,
-                              ),
+                          ),
+                          Text(
+                            '${profile.city} • الحد الأدنى للطلب: ${JodFormatter.format(profile.minOrderAmount)}',
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              color: JomlaColors.textSecondary,
                             ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
-                      ElevatedButton.icon(
-                        onPressed: _openAddProductDialog,
-                        icon: const Icon(Icons.add_box_rounded, size: 19),
-                        label: const Text('إضافة منتج'),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          ElevatedButton.icon(
+                            onPressed: _openAddProductDialog,
+                            icon: const Icon(Icons.add_box_rounded, size: 18),
+                            label: const Text('إضافة منتج'),
+                          ),
+                          ElevatedButton.icon(
+                            onPressed: state.isLoading
+                                ? null
+                                : _pickAndImportExcel,
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: JomlaColors.success,
+                              foregroundColor: Colors.white,
+                            ),
+                            icon:
+                                const Icon(Icons.upload_file_rounded, size: 18),
+                            label: const Text('استيراد من إكسل'),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: _downloadExcelTemplate,
+                            icon: const Icon(Icons.download_rounded, size: 17),
+                            label: const Text('قالب إكسل'),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: () {
+                              Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => WholesalerProfileScreen(
+                                    wholesalerId: profile.id,
+                                    onOpenCart: widget.onOpenCart,
+                                  ),
+                                ),
+                              );
+                            },
+                            icon: const Icon(Icons.storefront_rounded, size: 17),
+                            label: const Text('بروفايلي العام'),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: () => _openEditProfileDialog(profile),
+                            icon: const Icon(Icons.edit_outlined, size: 17),
+                            label: const Text('تعديل البروفايل'),
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -208,7 +512,7 @@ class _WholesalerDashboardScreenState extends State<WholesalerDashboardScreen>
                     tabs: [
                       Tab(
                         icon: const Icon(Icons.inventory_2_outlined),
-                        text: 'المنتجات والتعديل السريع (${myProducts.length})',
+                        text: 'منتجات بروفايلي (${myProducts.length})',
                       ),
                       Tab(
                         icon: const Icon(Icons.local_shipping_outlined),
@@ -228,26 +532,71 @@ class _WholesalerDashboardScreenState extends State<WholesalerDashboardScreen>
             controller: _tabController,
             children: [
               // Tab 1: Products + Inline Quick Edit
-              ListView.separated(
-                padding: const EdgeInsets.all(16),
-                itemCount: myProducts.length,
-                separatorBuilder: (_, _) => const SizedBox(height: 12),
-                itemBuilder: (context, index) {
-                  return Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 1060),
-                      child: _InlineEditableProductRow(
-                        product: myProducts[index],
+              myProducts.isEmpty
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.inventory_2_outlined,
+                                size: 48, color: JomlaColors.oceanBlue),
+                            const SizedBox(height: 10),
+                            const Text(
+                              'لا توجد منتجات على بروفايلك بعد',
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            const Text(
+                              'أضف منتجك الأول يدوياً أو ارفع كامل كتالوجك من ملف إكسل بكبسة زر.',
+                              textAlign: TextAlign.center,
+                              style:
+                                  TextStyle(color: JomlaColors.textSecondary),
+                            ),
+                            const SizedBox(height: 14),
+                            Wrap(
+                              spacing: 10,
+                              children: [
+                                ElevatedButton.icon(
+                                  onPressed: _pickAndImportExcel,
+                                  icon: const Icon(Icons.upload_file_rounded),
+                                  label: const Text('استيراد من إكسل'),
+                                ),
+                                OutlinedButton.icon(
+                                  onPressed: _openAddProductDialog,
+                                  icon: const Icon(Icons.add_box_outlined),
+                                  label: const Text('إضافة منتج يدوياً'),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
                       ),
+                    )
+                  : ListView.separated(
+                      padding: const EdgeInsets.all(16),
+                      itemCount: myProducts.length,
+                      separatorBuilder: (_, _) => const SizedBox(height: 12),
+                      itemBuilder: (context, index) {
+                        return Center(
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 1060),
+                            child: _InlineEditableProductRow(
+                              product: myProducts[index],
+                            ),
+                          ),
+                        );
+                      },
                     ),
-                  );
-                },
-              ),
 
               // Tab 2: Incoming Sub-Orders
               mySubOrders.isEmpty
                   ? const Center(
-                      child: Text('لا توجد طلبات فرعية واردة لهذا المستودع بعد.'),
+                      child:
+                          Text('لا توجد طلبات فرعية واردة لهذا المستودع بعد.'),
                     )
                   : ListView.separated(
                       padding: const EdgeInsets.all(16),
@@ -506,8 +855,6 @@ class _WholesalerSubOrderCard extends StatelessWidget {
             ],
           ),
           const Divider(height: 18),
-
-          // Items list
           ...subOrder.items.map(
             (item) => Padding(
               padding: const EdgeInsets.only(bottom: 6),
@@ -534,7 +881,6 @@ class _WholesalerSubOrderCard extends StatelessWidget {
               ),
             ),
           ),
-
           const SizedBox(height: 10),
           Container(
             padding: const EdgeInsets.all(10),
@@ -570,9 +916,7 @@ class _WholesalerSubOrderCard extends StatelessWidget {
               ],
             ),
           ),
-
           const SizedBox(height: 12),
-          // Status Workflow Buttons + Packing Slip + WhatsApp
           Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -662,6 +1006,245 @@ class _WorkflowChip extends StatelessWidget {
   }
 }
 
+class _EditWholesalerProfileSheet extends StatefulWidget {
+  final UserProfile profile;
+
+  const _EditWholesalerProfileSheet({required this.profile});
+
+  @override
+  State<_EditWholesalerProfileSheet> createState() =>
+      _EditWholesalerProfileSheetState();
+}
+
+class _EditWholesalerProfileSheetState
+    extends State<_EditWholesalerProfileSheet> {
+  final _formKey = GlobalKey<FormState>();
+  late TextEditingController _fullNameCtrl;
+  late TextEditingController _phoneCtrl;
+  late TextEditingController _businessNameCtrl;
+  late TextEditingController _addressCtrl;
+  late TextEditingController _bioCtrl;
+  late TextEditingController _hoursCtrl;
+  late TextEditingController _minOrderCtrl;
+  late String _city;
+
+  Uint8List? _logoBytes;
+  String? _logoFileName;
+
+  @override
+  void initState() {
+    super.initState();
+    final p = widget.profile;
+    _fullNameCtrl = TextEditingController(text: p.fullName);
+    _phoneCtrl = TextEditingController(text: p.phone);
+    _businessNameCtrl = TextEditingController(text: p.businessName);
+    _addressCtrl = TextEditingController(text: p.addressDetails ?? '');
+    _bioCtrl = TextEditingController(text: p.bio ?? '');
+    _hoursCtrl = TextEditingController(
+      text: p.workingHours ?? 'السبت - الخميس: 9:00 صباحاً - 6:00 مساءً',
+    );
+    _minOrderCtrl = TextEditingController(
+      text: JodFormatter.formatNumber(p.minOrderAmount),
+    );
+    _city = SupabaseConfig.jordanGovernorates.contains(p.city)
+        ? p.city
+        : SupabaseConfig.jordanGovernorates.first;
+  }
+
+  @override
+  void dispose() {
+    _fullNameCtrl.dispose();
+    _phoneCtrl.dispose();
+    _businessNameCtrl.dispose();
+    _addressCtrl.dispose();
+    _bioCtrl.dispose();
+    _hoursCtrl.dispose();
+    _minOrderCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickLogo() async {
+    final picker = ImagePicker();
+    final picked =
+        await picker.pickImage(source: ImageSource.gallery, imageQuality: 85);
+    if (picked == null) return;
+    final bytes = await picked.readAsBytes();
+    setState(() {
+      _logoBytes = bytes;
+      _logoFileName = picked.name;
+    });
+  }
+
+  Future<void> _save() async {
+    if (!_formKey.currentState!.validate()) return;
+    final err = await context.read<AppState>().updateMyProfile(
+          fullName: _fullNameCtrl.text.trim(),
+          phone: _phoneCtrl.text.trim(),
+          businessName: _businessNameCtrl.text.trim(),
+          city: _city,
+          addressDetails: _addressCtrl.text.trim(),
+          bio: _bioCtrl.text.trim(),
+          workingHours: _hoursCtrl.text.trim(),
+          minOrderAmount: double.tryParse(_minOrderCtrl.text.trim()) ?? 0.000,
+          logoBytes: _logoBytes,
+          logoFileName: _logoFileName,
+        );
+    if (!mounted) return;
+    if (err != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(err), backgroundColor: JomlaColors.danger),
+      );
+    } else {
+      Navigator.pop(context);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('تم تحديث بيانات بروفايل المستودع بنجاح!'),
+          backgroundColor: JomlaColors.success,
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final loading = context.watch<AppState>().isLoading;
+    return DraggableScrollableSheet(
+      initialChildSize: 0.85,
+      maxChildSize: 0.95,
+      minChildSize: 0.5,
+      builder: (context, scrollCtrl) {
+        return Container(
+          decoration: const BoxDecoration(
+            color: JomlaColors.surface,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+          ),
+          child: Form(
+            key: _formKey,
+            child: ListView(
+              controller: scrollCtrl,
+              padding: const EdgeInsets.all(20),
+              children: [
+                Center(
+                  child: Container(
+                    width: 44,
+                    height: 5,
+                    decoration: BoxDecoration(
+                      color: JomlaColors.border,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                const Text(
+                  'تعديل بروفايل المستودع',
+                  style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    CircleAvatar(
+                      radius: 30,
+                      backgroundColor: JomlaColors.iceTint,
+                      backgroundImage: _logoBytes != null
+                          ? MemoryImage(_logoBytes!)
+                          : (widget.profile.logoUrl != null &&
+                                  widget.profile.logoUrl!.isNotEmpty
+                              ? NetworkImage(widget.profile.logoUrl!)
+                              : null) as ImageProvider?,
+                      child: (_logoBytes == null &&
+                              (widget.profile.logoUrl == null ||
+                                  widget.profile.logoUrl!.isEmpty))
+                          ? const Icon(Icons.warehouse_rounded,
+                              color: JomlaColors.oceanBlue)
+                          : null,
+                    ),
+                    const SizedBox(width: 12),
+                    OutlinedButton.icon(
+                      onPressed: _pickLogo,
+                      icon: const Icon(Icons.add_a_photo_outlined, size: 18),
+                      label: const Text('تحديث شعار المستودع'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                TextFormField(
+                  controller: _businessNameCtrl,
+                  decoration: const InputDecoration(labelText: 'اسم المستودع'),
+                  validator: (v) =>
+                      (v == null || v.trim().isEmpty) ? 'مطلوب' : null,
+                ),
+                const SizedBox(height: 10),
+                TextFormField(
+                  controller: _fullNameCtrl,
+                  decoration: const InputDecoration(labelText: 'اسم المسؤول'),
+                  validator: (v) =>
+                      (v == null || v.trim().isEmpty) ? 'مطلوب' : null,
+                ),
+                const SizedBox(height: 10),
+                TextFormField(
+                  controller: _phoneCtrl,
+                  keyboardType: TextInputType.phone,
+                  decoration:
+                      const InputDecoration(labelText: 'رقم هاتف واتساب'),
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  initialValue: _city,
+                  decoration: const InputDecoration(labelText: 'المحافظة'),
+                  items: SupabaseConfig.jordanGovernorates
+                      .map((c) => DropdownMenuItem(value: c, child: Text(c)))
+                      .toList(),
+                  onChanged: (v) {
+                    if (v != null) setState(() => _city = v);
+                  },
+                ),
+                const SizedBox(height: 10),
+                TextFormField(
+                  controller: _addressCtrl,
+                  decoration:
+                      const InputDecoration(labelText: 'موقع المستودع التفصيلي'),
+                ),
+                const SizedBox(height: 10),
+                TextFormField(
+                  controller: _bioCtrl,
+                  maxLines: 3,
+                  decoration: const InputDecoration(
+                    labelText: 'نبذة عن المستودع والاختصاص',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextFormField(
+                  controller: _hoursCtrl,
+                  decoration: const InputDecoration(labelText: 'ساعات العمل'),
+                ),
+                const SizedBox(height: 10),
+                TextFormField(
+                  controller: _minOrderCtrl,
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(
+                    labelText: 'الحد الأدنى للطلب (د.أ)',
+                    suffixText: 'د.أ',
+                  ),
+                ),
+                const SizedBox(height: 20),
+                SizedBox(
+                  height: 50,
+                  child: ElevatedButton.icon(
+                    onPressed: loading ? null : _save,
+                    icon: const Icon(Icons.save_rounded),
+                    label: const Text('حفظ تعديلات البروفايل'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
 class _AddProductSheet extends StatefulWidget {
   const _AddProductSheet();
 
@@ -717,7 +1300,7 @@ class _AddProductSheetState extends State<_AddProductSheet> {
 
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
-    await context.read<AppState>().addProduct(
+    final err = await context.read<AppState>().addProduct(
           title: _titleCtrl.text.trim(),
           description: _descCtrl.text.trim(),
           categoryId: _categoryId,
@@ -731,10 +1314,16 @@ class _AddProductSheetState extends State<_AddProductSheet> {
           imageFileNames: _pickedNames,
         );
     if (!mounted) return;
+    if (err != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(err), backgroundColor: JomlaColors.danger),
+      );
+      return;
+    }
     Navigator.pop(context);
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
-        content: Text('تم إضافة المنتج الجديد إلى الكتالوج بنجاح!'),
+        content: Text('تم إضافة المنتج الجديد إلى بروفايلك بنجاح!'),
         backgroundColor: JomlaColors.success,
       ),
     );
@@ -772,7 +1361,7 @@ class _AddProductSheetState extends State<_AddProductSheet> {
                 ),
                 const SizedBox(height: 14),
                 const Text(
-                  'إضافة منتج جملة جديد',
+                  'إضافة منتج جملة جديد إلى بروفايلك',
                   style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
                 ),
                 const SizedBox(height: 14),
@@ -842,8 +1431,9 @@ class _AddProductSheetState extends State<_AddProductSheet> {
                           labelText: 'سعر الوحدة (د.أ)',
                           suffixText: 'د.أ',
                         ),
-                        validator: (v) =>
-                            double.tryParse(v ?? '') == null ? 'رقم غير صحيح' : null,
+                        validator: (v) => double.tryParse(v ?? '') == null
+                            ? 'رقم غير صحيح'
+                            : null,
                       ),
                     ),
                     const SizedBox(width: 10),
@@ -877,7 +1467,7 @@ class _AddProductSheetState extends State<_AddProductSheet> {
                   onPressed: _pickImages,
                   icon: const Icon(Icons.add_photo_alternate_outlined),
                   label: Text(_pickedImages.isEmpty
-                      ? 'رفع صور المنتج (bucket: products)'
+                      ? 'رفع صور المنتج'
                       : 'تم اختيار ${_pickedImages.length} صورة — إضافة المزيد'),
                 ),
                 if (_pickedImages.isNotEmpty) ...[
@@ -906,7 +1496,7 @@ class _AddProductSheetState extends State<_AddProductSheet> {
                   child: ElevatedButton.icon(
                     onPressed: _submit,
                     icon: const Icon(Icons.check_circle_outline),
-                    label: const Text('نشر المنتج في جُملة'),
+                    label: const Text('نشر المنتج على بروفايلي'),
                   ),
                 ),
               ],

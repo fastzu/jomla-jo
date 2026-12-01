@@ -442,53 +442,42 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                     ),
                     const SizedBox(height: 10),
 
-                    // Disabled Apple Pay & Google Pay (as explicitly requested)
-                    JomlaCard(
-                      color: JomlaColors.background,
-                      padding: const EdgeInsets.all(14),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Row(
-                            children: [
-                              Icon(Icons.schedule_rounded,
-                                  size: 16, color: JomlaColors.textMuted),
-                              SizedBox(width: 6),
-                              Text(
-                                'المحافظ الرقمية (معطّلة مؤقتاً لحين تفعيل حساب المطور ومفاتيح API)',
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  color: JomlaColors.textSecondary,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 10),
-                          Row(
-                            children: [
+                    // Digital Wallets (Apple Pay / Google Pay) — rendered ONLY when enabled via env flags
+                    // to comply with Apple App Store Guideline 2.1 (no broken/disabled placeholder buttons).
+                    if (SupabaseConfig.enableApplePay ||
+                        SupabaseConfig.enableGooglePay) ...[
+                      const SizedBox(height: 10),
+                      JomlaCard(
+                        padding: const EdgeInsets.all(14),
+                        child: Row(
+                          children: [
+                            if (SupabaseConfig.enableApplePay)
                               Expanded(
                                 child: OutlinedButton.icon(
-                                  onPressed: null,
+                                  onPressed: () =>
+                                      setState(() => _paymentMethod = 'card'),
                                   icon: const Icon(Icons.apple, size: 20),
-                                  label: const Text('Apple Pay (قريباً)'),
+                                  label: const Text('Apple Pay'),
                                 ),
                               ),
+                            if (SupabaseConfig.enableApplePay &&
+                                SupabaseConfig.enableGooglePay)
                               const SizedBox(width: 10),
+                            if (SupabaseConfig.enableGooglePay)
                               Expanded(
                                 child: OutlinedButton.icon(
-                                  onPressed: null,
+                                  onPressed: () =>
+                                      setState(() => _paymentMethod = 'card'),
                                   icon: const Icon(
                                       Icons.g_mobiledata_rounded,
                                       size: 24),
-                                  label: const Text('Google Pay (قريباً)'),
+                                  label: const Text('Google Pay'),
                                 ),
                               ),
-                            ],
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
-                    ),
+                    ],
 
                     const SizedBox(height: 20),
 

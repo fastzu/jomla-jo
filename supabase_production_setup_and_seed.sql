@@ -62,6 +62,79 @@ create trigger trg_prevent_privilege_escalation
   execute function public.prevent_privilege_escalation();
 
 -- ----------------------------------------------------------------------------
+-- 3.5 إنشاء صف في public.profiles تلقائياً فور إنشاء أي مستخدم في auth.users
+-- يعمل بكفاءة تامة حتى لو كان تأكيد البريد الإلكتروني (Email Confirmation) مفعّلاً!
+-- ----------------------------------------------------------------------------
+create or replace function public.handle_new_user()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_role text;
+  v_min_order numeric(10,3);
+begin
+  v_role := case
+    when (new.raw_user_meta_data ->> 'role') = 'wholesaler' then 'wholesaler'
+    else 'retailer'
+  end;
+
+  v_min_order := coalesce(
+    nullif(new.raw_user_meta_data ->> 'min_order_amount', '')::numeric(10,3),
+    0.000
+  );
+
+  insert into public.profiles (
+    id,
+    full_name,
+    phone,
+    role,
+    business_name,
+    city,
+    address_details,
+    bio,
+    min_order_amount,
+    is_verified
+  ) values (
+    new.id,
+    coalesce(nullif(new.raw_user_meta_data ->> 'full_name', ''), split_part(new.email, '@', 1)),
+    coalesce(nullif(new.raw_user_meta_data ->> 'phone', ''), '0790000000'),
+    v_role,
+    coalesce(nullif(new.raw_user_meta_data ->> 'business_name', ''), 'محل تجاري'),
+    coalesce(nullif(new.raw_user_meta_data ->> 'city', ''), 'عمّان'),
+    nullif(new.raw_user_meta_data ->> 'address_details', ''),
+    nullif(new.raw_user_meta_data ->> 'bio', ''),
+    case when v_role = 'wholesaler' then v_min_order else 0.000 end,
+    false
+  )
+  on conflict (id) do nothing;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created
+  after insert on auth.users
+  for each row
+  execute function public.handle_new_user();
+
+-- تعبئة تلقائية لأي مستخدم مسجّل مسبقاً في auth.users بدون صف في public.profiles
+insert into public.profiles (id, full_name, phone, role, business_name, city, is_verified)
+select
+  u.id,
+  coalesce(nullif(u.raw_user_meta_data ->> 'full_name', ''), split_part(u.email, '@', 1)),
+  coalesce(nullif(u.raw_user_meta_data ->> 'phone', ''), '0790000000'),
+  case when (u.raw_user_meta_data ->> 'role') = 'wholesaler' then 'wholesaler' else 'retailer' end,
+  coalesce(nullif(u.raw_user_meta_data ->> 'business_name', ''), 'حساب تجاري'),
+  coalesce(nullif(u.raw_user_meta_data ->> 'city', ''), 'عمّان'),
+  false
+from auth.users u
+where not exists (select 1 from public.profiles p where p.id = u.id)
+on conflict (id) do nothing;
+
+-- ----------------------------------------------------------------------------
 -- 4. دالة حذف الحساب نهائياً — متطلب إلزامي لمتجر Apple App Store (Guideline 5.1.1(v))
 -- ----------------------------------------------------------------------------
 create or replace function public.delete_my_account()

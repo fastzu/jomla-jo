@@ -1,12 +1,13 @@
 import 'dart:typed_data';
-import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import '../../core/config/supabase_config.dart';
 import '../../core/theme/app_theme.dart';
 import '../../state/app_state.dart';
 import '../../widgets/animated_containers.dart';
 import '../../widgets/jomla_logo.dart';
+import '../legal/legal_screen.dart';
 
 class AuthScreen extends StatefulWidget {
   final bool initialRegister;
@@ -21,22 +22,22 @@ class _AuthScreenState extends State<AuthScreen> {
   late bool _isRegister;
   final _formKey = GlobalKey<FormState>();
 
-  // Shared fields
   final _emailCtrl = TextEditingController();
   final _passwordCtrl = TextEditingController();
 
-  // Onboarding fields
   String _selectedRole = 'retailer'; // 'retailer' | 'wholesaler'
   final _fullNameCtrl = TextEditingController();
   final _phoneCtrl = TextEditingController();
   final _businessNameCtrl = TextEditingController();
   String _selectedCity = 'عمّان';
   final _addressCtrl = TextEditingController();
+  final _bioCtrl = TextEditingController();
   final _minOrderCtrl = TextEditingController(text: '100.000');
 
   Uint8List? _licenseBytes;
   String? _licenseFileName;
   bool _obscurePassword = true;
+  bool _acceptedLegal = false;
   String? _errorMsg;
 
   @override
@@ -53,6 +54,7 @@ class _AuthScreenState extends State<AuthScreen> {
     _phoneCtrl.dispose();
     _businessNameCtrl.dispose();
     _addressCtrl.dispose();
+    _bioCtrl.dispose();
     _minOrderCtrl.dispose();
     super.dispose();
   }
@@ -83,6 +85,13 @@ class _AuthScreenState extends State<AuthScreen> {
         });
         return;
       }
+      if (!_acceptedLegal) {
+        setState(() {
+          _errorMsg =
+              'يرجى الموافقة على سياسة الخصوصية والشروط والأحكام للمتابعة.';
+        });
+        return;
+      }
       err = await appState.registerAndOnboard(
         email: _emailCtrl.text.trim(),
         password: _passwordCtrl.text.trim(),
@@ -92,6 +101,7 @@ class _AuthScreenState extends State<AuthScreen> {
         businessName: _businessNameCtrl.text.trim(),
         city: _selectedCity,
         addressDetails: _addressCtrl.text.trim(),
+        bio: _selectedRole == 'wholesaler' ? _bioCtrl.text.trim() : null,
         minOrderAmount: double.tryParse(_minOrderCtrl.text.trim()) ?? 0.000,
         licenseBytes: _licenseBytes,
         licenseFileName: _licenseFileName,
@@ -104,6 +114,19 @@ class _AuthScreenState extends State<AuthScreen> {
     }
 
     if (!mounted) return;
+    if (err == 'EMAIL_CONFIRM_REQUIRED') {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'تم إنشاء الحساب وحفظ بياناتك في قاعدة البيانات! يرجى تفعيل الرابط المرسل لبريدك الإلكتروني ثم تسجيل الدخول.',
+          ),
+          backgroundColor: JomlaColors.oceanBlue,
+          duration: Duration(seconds: 6),
+        ),
+      );
+      setState(() => _isRegister = false);
+      return;
+    }
     if (err != null) {
       setState(() => _errorMsg = err);
     } else {
@@ -128,19 +151,6 @@ class _AuthScreenState extends State<AuthScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('الحساب والتوثيق التجاري'),
-        actions: [
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: Center(
-              child: StatusPill(
-                text: appState.isSeedMode ? 'وضع التجربة' : 'Supabase مباشر',
-                color: appState.isSeedMode
-                    ? JomlaColors.warning
-                    : JomlaColors.success,
-              ),
-            ),
-          ),
-        ],
       ),
       body: Center(
         child: SingleChildScrollView(
@@ -256,7 +266,7 @@ class _AuthScreenState extends State<AuthScreen> {
                               Expanded(
                                 child: _RoleChoiceCard(
                                   title: 'تاجر جملة',
-                                  subtitle: 'بائع / مستودع',
+                                  subtitle: 'بائع / مستودع + بروفايل',
                                   icon: Icons.warehouse_rounded,
                                   selected: _selectedRole == 'wholesaler',
                                   onTap: () => setState(
@@ -382,6 +392,17 @@ class _AuthScreenState extends State<AuthScreen> {
                           if (_selectedRole == 'wholesaler') ...[
                             const SizedBox(height: 12),
                             TextFormField(
+                              controller: _bioCtrl,
+                              maxLines: 2,
+                              decoration: const InputDecoration(
+                                labelText: 'نبذة عن مستودعك (تظهر في بروفايلك)',
+                                prefixIcon: Icon(Icons.info_outline_rounded),
+                                hintText:
+                                    'مثال: استيراد مباشر للأدوات المنزلية منذ 2005',
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            TextFormField(
                               controller: _minOrderCtrl,
                               keyboardType:
                                   const TextInputType.numberWithOptions(
@@ -409,16 +430,16 @@ class _AuthScreenState extends State<AuthScreen> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                Row(
+                                const Row(
                                   children: [
-                                    const Icon(
+                                    Icon(
                                       Icons.verified_user_outlined,
                                       color: JomlaColors.oceanBlue,
                                     ),
-                                    const SizedBox(width: 8),
-                                    const Expanded(
+                                    SizedBox(width: 8),
+                                    Expanded(
                                       child: Text(
-                                        'صورة رخصة المهن / السجل التجاري (إلزامي للتوثيق)',
+                                        'صورة رخصة المهن / السجل التجاري (خاصة ومشفّرة)',
                                         style: TextStyle(
                                           fontWeight: FontWeight.w700,
                                           fontSize: 13,
@@ -452,15 +473,70 @@ class _AuthScreenState extends State<AuthScreen> {
                                   onPressed: _pickLicenseImage,
                                   icon: const Icon(Icons.upload_file_rounded),
                                   label: Text(_licenseBytes == null
-                                      ? 'رفع صورة الرخصة (bucket: licenses)'
+                                      ? 'رفع صورة الرخصة'
                                       : 'تغيير صورة الرخصة'),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+
+                          // Apple Compliance: Privacy Policy & Terms Consent
+                          CheckboxListTile(
+                            contentPadding: EdgeInsets.zero,
+                            controlAffinity: ListTileControlAffinity.leading,
+                            value: _acceptedLegal,
+                            onChanged: (v) =>
+                                setState(() => _acceptedLegal = v ?? false),
+                            title: Wrap(
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                const Text(
+                                  'أوافق على ',
+                                  style: TextStyle(fontSize: 12.5),
+                                ),
+                                GestureDetector(
+                                  onTap: () => Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (_) => const LegalScreen(),
+                                    ),
+                                  ),
+                                  child: const Text(
+                                    'سياسة الخصوصية',
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      color: JomlaColors.oceanBlue,
+                                      fontWeight: FontWeight.w800,
+                                      decoration: TextDecoration.underline,
+                                    ),
+                                  ),
+                                ),
+                                const Text(' و ', style: TextStyle(fontSize: 12.5)),
+                                GestureDetector(
+                                  onTap: () => Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (_) => const LegalScreen(
+                                          showTermsFirst: true),
+                                    ),
+                                  ),
+                                  child: const Text(
+                                    'الشروط والأحكام',
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      color: JomlaColors.oceanBlue,
+                                      fontWeight: FontWeight.w800,
+                                      decoration: TextDecoration.underline,
+                                    ),
+                                  ),
                                 ),
                               ],
                             ),
                           ),
                         ],
 
-                        const SizedBox(height: 20),
+                        const SizedBox(height: 18),
                         SizedBox(
                           height: 50,
                           child: ElevatedButton.icon(
@@ -487,76 +563,15 @@ class _AuthScreenState extends State<AuthScreen> {
                   ),
                 ),
 
-                const SizedBox(height: 20),
-                // Instant Seed Mode Account Switcher
-                JomlaCard(
-                  color: JomlaColors.iceTint.withValues(alpha: 0.65),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Row(
-                        children: [
-                          Icon(Icons.bolt_rounded,
-                              color: JomlaColors.oceanBlue, size: 20),
-                          SizedBox(width: 6),
-                          Text(
-                            'تجربة فورية لحالات التطبيق (Seed Data Mode)',
-                            style: TextStyle(
-                              fontWeight: FontWeight.w800,
-                              fontSize: 13.5,
-                              color: JomlaColors.navyDark,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 10),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          _QuickDemoChip(
-                            label: 'زائر (أسعار مخفية)',
-                            icon: Icons.lock_outline,
-                            onTap: () {
-                              appState.switchDemoAccount('guest');
-                              Navigator.pop(context);
-                            },
-                          ),
-                          _QuickDemoChip(
-                            label: 'محل قيد التوثيق',
-                            icon: Icons.hourglass_top_rounded,
-                            onTap: () {
-                              appState.switchDemoAccount('pending_retailer');
-                              Navigator.pop(context);
-                            },
-                          ),
-                          _QuickDemoChip(
-                            label: 'صاحب محل معتمد',
-                            icon: Icons.verified_rounded,
-                            onTap: () {
-                              appState.switchDemoAccount('verified_retailer');
-                              Navigator.pop(context);
-                            },
-                          ),
-                          _QuickDemoChip(
-                            label: 'تاجر جملة (سحاب)',
-                            icon: Icons.warehouse_rounded,
-                            onTap: () {
-                              appState.switchDemoAccount('wholesaler');
-                              Navigator.pop(context);
-                            },
-                          ),
-                          _QuickDemoChip(
-                            label: 'مدير المنصة (Admin)',
-                            icon: Icons.admin_panel_settings_rounded,
-                            onTap: () {
-                              appState.switchDemoAccount('admin');
-                              Navigator.pop(context);
-                            },
-                          ),
-                        ],
-                      ),
-                    ],
+                const SizedBox(height: 14),
+                Center(
+                  child: TextButton.icon(
+                    onPressed: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (_) => const LegalScreen()),
+                    ),
+                    icon: const Icon(Icons.privacy_tip_outlined, size: 17),
+                    label: const Text('سياسة الخصوصية والشروط والأحكام'),
                   ),
                 ),
               ],
@@ -652,6 +667,7 @@ class _RoleChoiceCard extends StatelessWidget {
             ),
             Text(
               subtitle,
+              textAlign: TextAlign.center,
               style: const TextStyle(
                 fontSize: 11.5,
                 color: JomlaColors.textMuted,
@@ -660,32 +676,6 @@ class _RoleChoiceCard extends StatelessWidget {
           ],
         ),
       ),
-    );
-  }
-}
-
-class _QuickDemoChip extends StatelessWidget {
-  final String label;
-  final IconData icon;
-  final VoidCallback onTap;
-
-  const _QuickDemoChip({
-    required this.label,
-    required this.icon,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return ActionChip(
-      avatar: Icon(icon, size: 16, color: JomlaColors.oceanBlue),
-      label: Text(
-        label,
-        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-      ),
-      backgroundColor: Colors.white,
-      side: const BorderSide(color: JomlaColors.border),
-      onPressed: onTap,
     );
   }
 }

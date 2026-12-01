@@ -288,10 +288,35 @@ class AppState extends ChangeNotifier {
     notifyListeners();
     try {
       final safeRole = role == 'wholesaler' ? 'wholesaler' : 'retailer';
-      final authRes = await _supabase.signUp(email: email, password: password);
+      final safeMinOrder = safeRole == 'wholesaler'
+          ? JodFormatter.round3(minOrderAmount)
+          : 0.000;
+
+      // Pass full profile metadata to auth.users so the DB trigger `handle_new_user()`
+      // inserts the row into `public.profiles` even when Email Confirmation is ON!
+      final authRes = await _supabase.signUp(
+        email: email,
+        password: password,
+        userMetadata: {
+          'full_name': fullName,
+          'phone': phone,
+          'role': safeRole,
+          'business_name': businessName,
+          'city': city,
+          'address_details': addressDetails,
+          'bio': bio ?? '',
+          'min_order_amount': safeMinOrder.toStringAsFixed(3),
+        },
+      );
       final user = authRes.user;
       if (user == null) {
         return 'لم يتم إنشاء الحساب. تحقق من صحة البريد الإلكتروني.';
+      }
+
+      // If Email Confirmation is ON in Supabase, session will be null until confirmed.
+      // The DB trigger already inserted the profile row in `public.profiles`!
+      if (authRes.session == null) {
+        return 'EMAIL_CONFIRM_REQUIRED';
       }
 
       String? licenseStoragePath;
@@ -304,26 +329,36 @@ class AppState extends ChangeNotifier {
         );
       }
 
-      final profile = UserProfile(
-        id: user.id,
-        fullName: fullName,
-        phone: phone,
-        role: safeRole,
-        businessName: businessName,
-        city: city,
-        addressDetails: addressDetails,
-        licenseImageUrl: licenseStoragePath,
-        bio: bio,
-        minOrderAmount: safeRole == 'wholesaler' ? minOrderAmount : 0.000,
-        isVerified: false,
-        createdAt: DateTime.now(),
-      );
-      _currentProfile = await _supabase.createProfile(profile);
+      // Ensure profile exists and has license_image_url saved
+      final existing = await _supabase.fetchProfile(user.id);
+      if (existing != null) {
+        if (licenseStoragePath != null) {
+          await _supabase.updateLicensePath(user.id, licenseStoragePath);
+        }
+        _currentProfile = await _supabase.fetchProfile(user.id);
+      } else {
+        final profile = UserProfile(
+          id: user.id,
+          fullName: fullName,
+          phone: phone,
+          role: safeRole,
+          businessName: businessName,
+          city: city,
+          addressDetails: addressDetails,
+          licenseImageUrl: licenseStoragePath,
+          bio: bio,
+          minOrderAmount: safeMinOrder,
+          isVerified: false,
+          createdAt: DateTime.now(),
+        );
+        _currentProfile = await _supabase.createProfile(profile);
+      }
+
       await _loadLiveSupabaseData();
       return null;
     } catch (e) {
       debugPrint('Register error: $e');
-      return 'تعذر إنشاء الحساب. تأكد من عدم تسجيل البريد مسبقاً وتشغيل ملف SQL.';
+      return 'تعذر حفظ بيانات الحساب: $e';
     } finally {
       _isLoading = false;
       notifyListeners();

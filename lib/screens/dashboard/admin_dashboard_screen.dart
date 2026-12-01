@@ -32,7 +32,15 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
     super.dispose();
   }
 
-  void _viewImageDialog(String title, String? url) {
+  void _viewPrivateDocumentDialog({
+    required String title,
+    required String bucket,
+    required String? storedValue,
+  }) {
+    final futureUrl = context.read<AppState>().resolveSignedDocumentUrl(
+          bucket: bucket,
+          storedValue: storedValue,
+        );
     showDialog(
       context: context,
       builder: (_) => Dialog(
@@ -61,12 +69,31 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                 ],
               ),
               const SizedBox(height: 10),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 420),
-                child: NetworkProductImage(
-                  url: url,
-                  borderRadius: BorderRadius.circular(14),
-                ),
+              FutureBuilder<String?>(
+                future: futureUrl,
+                builder: (context, snapshot) {
+                  if (snapshot.connectionState == ConnectionState.waiting) {
+                    return const SizedBox(
+                      height: 220,
+                      child: Center(child: CircularProgressIndicator()),
+                    );
+                  }
+                  if (!snapshot.hasData || snapshot.data == null) {
+                    return const SizedBox(
+                      height: 140,
+                      child: Center(
+                        child: Text('لا توجد وثيقة مرفوعة لهذا السجل.'),
+                      ),
+                    );
+                  }
+                  return ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 420),
+                    child: NetworkProductImage(
+                      url: snapshot.data,
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  );
+                },
               ),
             ],
           ),
@@ -104,14 +131,6 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                     textAlign: TextAlign.center,
                     style: TextStyle(color: JomlaColors.textSecondary),
                   ),
-                  if (state.isSeedMode) ...[
-                    const SizedBox(height: 16),
-                    ElevatedButton.icon(
-                      onPressed: () => state.switchDemoAccount('admin'),
-                      icon: const Icon(Icons.shield_outlined),
-                      label: const Text('دخول بحساب المدير (Seed Mode)'),
-                    ),
-                  ],
                 ],
               ),
             ),
@@ -263,9 +282,11 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                                 padding: const EdgeInsets.only(bottom: 12),
                                 child: _VerificationCard(
                                   profile: p,
-                                  onViewLicense: () => _viewImageDialog(
-                                    'رخصة المهن — ${p.businessName}',
-                                    p.licenseImageUrl,
+                                  onViewLicense: () =>
+                                      _viewPrivateDocumentDialog(
+                                    title: 'رخصة المهن — ${p.businessName}',
+                                    bucket: 'licenses',
+                                    storedValue: p.licenseImageUrl,
                                   ),
                                   onApprove: () async {
                                     await state.approveProfile(p.id);
@@ -384,9 +405,10 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                       constraints: const BoxConstraints(maxWidth: 1060),
                       child: _AdminOrderCard(
                         order: ord,
-                        onViewReceipt: () => _viewImageDialog(
-                          'إيصال تحويل CliQ — ${ord.orderNumber}',
-                          ord.paymentProofUrl,
+                        onViewReceipt: () => _viewPrivateDocumentDialog(
+                          title: 'إيصال تحويل CliQ — ${ord.orderNumber}',
+                          bucket: 'receipts',
+                          storedValue: ord.paymentProofUrl,
                         ),
                       ),
                     ),

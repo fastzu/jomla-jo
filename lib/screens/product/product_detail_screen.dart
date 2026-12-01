@@ -7,6 +7,7 @@ import '../../state/app_state.dart';
 import '../../widgets/animated_containers.dart';
 import '../../widgets/price_gate_badge.dart';
 import '../auth/auth_screen.dart';
+import '../wholesaler/wholesaler_profile_screen.dart';
 
 class ProductDetailScreen extends StatefulWidget {
   final String productId;
@@ -418,8 +419,18 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
 
                     const SizedBox(height: 14),
 
-                    // Wholesaler Info Card
+                    // Wholesaler Info Card (tappable -> opens Wholesaler Profile Page)
                     JomlaCard(
+                      onTap: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => WholesalerProfileScreen(
+                              wholesalerId: product.wholesalerId,
+                              onOpenCart: widget.onOpenCart,
+                            ),
+                          ),
+                        );
+                      },
                       child: Row(
                         children: [
                           Container(
@@ -466,7 +477,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                                 ),
                                 const SizedBox(height: 4),
                                 Text(
-                                  'الحد الأدنى للطلب من هذا التاجر: ${JodFormatter.format(product.wholesalerMinOrder ?? 0.000)}',
+                                  'الحد الأدنى للطلب: ${JodFormatter.format(product.wholesalerMinOrder ?? 0.000)} • عرض بروفايل التاجر',
                                   style: const TextStyle(
                                     fontSize: 12.5,
                                     fontWeight: FontWeight.w700,
@@ -476,6 +487,8 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                               ],
                             ),
                           ),
+                          const Icon(Icons.arrow_back_ios_new_rounded,
+                              size: 16, color: JomlaColors.oceanBlue),
                         ],
                       ),
                     ),

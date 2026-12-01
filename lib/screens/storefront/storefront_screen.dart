@@ -11,6 +11,7 @@ import '../../widgets/price_gate_badge.dart';
 import '../../widgets/product_card.dart';
 import '../auth/auth_screen.dart';
 import '../product/product_detail_screen.dart';
+import '../wholesaler/wholesaler_profile_screen.dart';
 
 class StorefrontScreen extends StatefulWidget {
   final VoidCallback onOpenCart;
@@ -498,17 +499,11 @@ class _StorefrontScreenState extends State<StorefrontScreen> {
                   children: [
                     _SectionHeader(
                       title: 'أبرز تجار الجملة الموثوقين',
-                      subtitle: 'اضغط على أي مستودع لعرض بضاعته مباشرة',
-                      actionLabel: state.selectedWholesalerId != null
-                          ? 'إلغاء التصفية'
-                          : null,
-                      onAction: state.selectedWholesalerId != null
-                          ? () => state.selectWholesaler(null)
-                          : null,
+                      subtitle: 'اضغط على أي مستودع للدخول إلى بروفايله وتصفح جميع منتجاته',
                     ),
                     const SizedBox(height: 10),
                     SizedBox(
-                      height: 138,
+                      height: 146,
                       child: ListView.separated(
                         padding: const EdgeInsets.symmetric(horizontal: 16),
                         scrollDirection: Axis.horizontal,
@@ -516,11 +511,21 @@ class _StorefrontScreenState extends State<StorefrontScreen> {
                         separatorBuilder: (_, _) => const SizedBox(width: 12),
                         itemBuilder: (context, index) {
                           final w = wholesalers[index];
-                          final selected = state.selectedWholesalerId == w.id;
+                          final count = state.productsForWholesaler(w.id).length;
                           return _WholesalerCard(
                             wholesaler: w,
-                            selected: selected,
-                            onTap: () => state.selectWholesaler(w.id),
+                            productCount: count,
+                            selected: false,
+                            onTap: () {
+                              Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => WholesalerProfileScreen(
+                                    wholesalerId: w.id,
+                                    onOpenCart: widget.onOpenCart,
+                                  ),
+                                ),
+                              );
+                            },
                           );
                         },
                       ),
@@ -718,11 +723,13 @@ class _SectionHeader extends StatelessWidget {
 
 class _WholesalerCard extends StatelessWidget {
   final UserProfile wholesaler;
+  final int productCount;
   final bool selected;
   final VoidCallback onTap;
 
   const _WholesalerCard({
     required this.wholesaler,
+    required this.productCount,
     required this.selected,
     required this.onTap,
   });
@@ -730,7 +737,7 @@ class _WholesalerCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      width: 285,
+      width: 292,
       child: JomlaCard(
         onTap: onTap,
         padding: const EdgeInsets.all(14),
@@ -745,16 +752,29 @@ class _WholesalerCard extends StatelessWidget {
             Row(
               children: [
                 Container(
-                  width: 40,
-                  height: 40,
+                  width: 44,
+                  height: 44,
                   decoration: BoxDecoration(
                     color: JomlaColors.oceanBlue.withValues(alpha: 0.12),
                     borderRadius: BorderRadius.circular(12),
                   ),
-                  child: const Icon(
-                    Icons.warehouse_rounded,
-                    color: JomlaColors.oceanBlue,
-                  ),
+                  child: (wholesaler.logoUrl != null &&
+                          wholesaler.logoUrl!.isNotEmpty)
+                      ? ClipRRect(
+                          borderRadius: BorderRadius.circular(12),
+                          child: Image.network(
+                            wholesaler.logoUrl!,
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, _, _) => const Icon(
+                              Icons.warehouse_rounded,
+                              color: JomlaColors.oceanBlue,
+                            ),
+                          ),
+                        )
+                      : const Icon(
+                          Icons.warehouse_rounded,
+                          color: JomlaColors.oceanBlue,
+                        ),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
@@ -805,21 +825,29 @@ class _WholesalerCard extends StatelessWidget {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text(
-                    'الحد الأدنى للطلب:',
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      color: JomlaColors.textSecondary,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
                   Text(
-                    JodFormatter.format(wholesaler.minOrderAmount),
+                    'الحد الأدنى: ${JodFormatter.format(wholesaler.minOrderAmount)}',
                     style: const TextStyle(
-                      fontSize: 13,
+                      fontSize: 12,
                       fontWeight: FontWeight.w800,
                       color: JomlaColors.oceanBlue,
                     ),
+                  ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        'زيارة البروفايل ($productCount)',
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: JomlaColors.navyDark,
+                        ),
+                      ),
+                      const SizedBox(width: 2),
+                      const Icon(Icons.arrow_back_ios_new_rounded,
+                          size: 11, color: JomlaColors.navyDark),
+                    ],
                   ),
                 ],
               ),

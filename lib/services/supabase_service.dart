@@ -22,8 +22,13 @@ class SupabaseService {
   Future<AuthResponse> signUp({
     required String email,
     required String password,
+    Map<String, dynamic>? userMetadata,
   }) async {
-    return _client.auth.signUp(email: email, password: password);
+    return _client.auth.signUp(
+      email: email,
+      password: password,
+      data: userMetadata,
+    );
   }
 
   Future<void> signOut() async {
@@ -50,10 +55,17 @@ class SupabaseService {
   Future<UserProfile> createProfile(UserProfile profile) async {
     final res = await _client
         .from('profiles')
-        .insert(profile.toInsertJson())
+        .upsert(profile.toInsertJson(), onConflict: 'id')
         .select()
         .single();
     return UserProfile.fromJson(res);
+  }
+
+  Future<void> updateLicensePath(String userId, String licensePath) async {
+    await _client
+        .from('profiles')
+        .update({'license_image_url': licensePath})
+        .eq('id', userId);
   }
 
   /// Updates only safe editable fields (role & is_verified are protected by DB trigger).
@@ -77,7 +89,7 @@ class SupabaseService {
       'address_details': addressDetails,
       'bio': bio,
       'working_hours': workingHours,
-      if (logoUrl != null) 'logo_url': logoUrl,
+      'logo_url': ?logoUrl,
       if (minOrderAmount != null)
         'min_order_amount': JodFormatter.round3(minOrderAmount),
     };

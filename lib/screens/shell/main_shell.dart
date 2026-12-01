@@ -8,8 +8,10 @@ import '../auth/auth_screen.dart';
 import '../cart/cart_screen.dart';
 import '../dashboard/admin_dashboard_screen.dart';
 import '../dashboard/wholesaler_dashboard_screen.dart';
+import '../legal/legal_screen.dart';
 import '../orders/retailer_orders_screen.dart';
 import '../storefront/storefront_screen.dart';
+import '../wholesaler/wholesaler_profile_screen.dart';
 
 class MainShell extends StatefulWidget {
   final VoidCallback onReplaySplash;
@@ -33,8 +35,47 @@ class _MainShellState extends State<MainShell> {
     );
   }
 
-  void _showAccountAndModeSheet(BuildContext context) {
-    final state = context.read<AppState>();
+  Future<void> _confirmDeleteAccount(BuildContext parentContext) async {
+    final confirmed = await showDialog<bool>(
+      context: parentContext,
+      builder: (ctx) => AlertDialog(
+        title: const Text(
+          'حذف الحساب نهائياً',
+          style: TextStyle(fontWeight: FontWeight.w800),
+        ),
+        content: const Text(
+          'هل أنت متأكد من رغبتك في حذف حسابك نهائياً من منصة جُملة (Jomla.jo)؟ لا يمكن التراجع عن هذا الإجراء وسيتم حذف جميع بيانات ملفك الشخصي.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('إلغاء'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: JomlaColors.danger,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('نعم، احذف حسابي نهائياً'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !parentContext.mounted) return;
+    final err = await parentContext.read<AppState>().deleteMyAccount();
+    if (!parentContext.mounted) return;
+
+    ScaffoldMessenger.of(parentContext).showSnackBar(
+      SnackBar(
+        content: Text(err ?? 'تم حذف حسابك نهائياً بنجاح.'),
+        backgroundColor: err == null ? JomlaColors.success : JomlaColors.danger,
+      ),
+    );
+  }
+
+  void _showAccountSheet(BuildContext context) {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -76,14 +117,13 @@ class _MainShellState extends State<MainShell> {
                             widget.onReplaySplash();
                           },
                           icon: const Icon(Icons.replay_rounded, size: 18),
-                          label: const Text('إعادة الـ Splash'),
+                          label: const Text('شاشة البداية'),
                         ),
                       ],
                     ),
                     const Divider(height: 22),
 
-                    // Current Account Status
-                    if (profile != null)
+                    if (profile != null) ...[
                       ListTile(
                         contentPadding: EdgeInsets.zero,
                         leading: CircleAvatar(
@@ -104,18 +144,29 @@ class _MainShellState extends State<MainShell> {
                         subtitle: Text(
                           '${profile.fullName} • ${profile.roleLabelAr} • ${profile.isVerified ? "موثّق ✓" : "قيد التوثيق ⏳"}',
                         ),
-                        trailing: TextButton(
-                          onPressed: () {
-                            app.signOut();
+                      ),
+                      if (profile.isWholesaler)
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: const Icon(Icons.store_mall_directory_rounded,
+                              color: JomlaColors.oceanBlue),
+                          title: const Text('معاينة بروفايل مستودعي ومنتجاتي',
+                              style: TextStyle(fontWeight: FontWeight.w700)),
+                          trailing:
+                              const Icon(Icons.arrow_forward_ios_rounded, size: 15),
+                          onTap: () {
                             Navigator.pop(ctx);
+                            Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => WholesalerProfileScreen(
+                                  wholesalerId: profile.id,
+                                  onOpenCart: () => _goToTab(1),
+                                ),
+                              ),
+                            );
                           },
-                          child: const Text(
-                            'خروج',
-                            style: TextStyle(color: JomlaColors.danger),
-                          ),
                         ),
-                      )
-                    else
+                    ] else
                       ElevatedButton.icon(
                         onPressed: () {
                           Navigator.pop(ctx);
@@ -125,83 +176,55 @@ class _MainShellState extends State<MainShell> {
                         label: const Text('تسجيل الدخول / توثيق محل جديد'),
                       ),
 
-                    const SizedBox(height: 10),
-
-                    // Seed Mode vs Live Supabase Switch
-                    SwitchListTile(
+                    ListTile(
                       contentPadding: EdgeInsets.zero,
-                      title: const Text(
-                        'وضع البيانات التجريبية (Seed Data Mode)',
-                        style: TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                      subtitle: Text(
-                        app.isSeedMode
-                            ? 'مفعّل — بيانات أردنية واقعية لمعاينة جميع الأدوار فوراً'
-                            : 'معطّل — متصل مباشرة بقاعدة بيانات Supabase الخاصة بك',
-                        style: const TextStyle(fontSize: 12),
-                      ),
-                      value: app.isSeedMode,
-                      onChanged: (v) => app.toggleSeedMode(v),
+                      leading: const Icon(Icons.privacy_tip_outlined,
+                          color: JomlaColors.textSecondary),
+                      title: const Text('سياسة الخصوصية والشروط والأحكام'),
+                      trailing:
+                          const Icon(Icons.arrow_forward_ios_rounded, size: 15),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => const LegalScreen(),
+                          ),
+                        );
+                      },
                     ),
 
-                    if (app.isSeedMode) ...[
-                      const SizedBox(height: 8),
-                      const Text(
-                        'تبديل فوري بين الحسابات التجريبية:',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w800,
-                          fontSize: 13,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
+                    if (profile != null) ...[
+                      const Divider(),
+                      Row(
                         children: [
-                          _AccountSwitchChip(
-                            label: 'زائر',
-                            selected: profile == null,
-                            onTap: () {
-                              state.switchDemoAccount('guest');
-                              Navigator.pop(ctx);
-                            },
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: () async {
+                                await app.signOut();
+                                if (ctx.mounted) Navigator.pop(ctx);
+                              },
+                              icon: const Icon(Icons.logout_rounded, size: 18),
+                              label: const Text('تسجيل الخروج'),
+                            ),
                           ),
-                          _AccountSwitchChip(
-                            label: 'محل قيد التوثيق',
-                            selected:
-                                profile != null && !profile.isVerified,
-                            onTap: () {
-                              state.switchDemoAccount('pending_retailer');
-                              Navigator.pop(ctx);
-                            },
-                          ),
-                          _AccountSwitchChip(
-                            label: 'صاحب محل معتمد',
-                            selected: profile != null &&
-                                profile.isRetailer &&
-                                profile.isVerified,
-                            onTap: () {
-                              state.switchDemoAccount('verified_retailer');
-                              Navigator.pop(ctx);
-                            },
-                          ),
-                          _AccountSwitchChip(
-                            label: 'تاجر جملة (سحاب)',
-                            selected: profile?.isWholesaler == true,
-                            onTap: () {
-                              state.switchDemoAccount('wholesaler');
-                              _goToTab(3);
-                              Navigator.pop(ctx);
-                            },
-                          ),
-                          _AccountSwitchChip(
-                            label: 'مدير المنصة (Admin)',
-                            selected: profile?.isAdmin == true,
-                            onTap: () {
-                              state.switchDemoAccount('admin');
-                              _goToTab(4);
-                              Navigator.pop(ctx);
-                            },
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: JomlaColors.danger,
+                                side: BorderSide(
+                                  color:
+                                      JomlaColors.danger.withValues(alpha: 0.45),
+                                ),
+                              ),
+                              onPressed: () {
+                                Navigator.pop(ctx);
+                                _confirmDeleteAccount(context);
+                              },
+                              icon: const Icon(Icons.delete_forever_rounded,
+                                  size: 18),
+                              label: const Text('حذف الحساب'),
+                            ),
                           ),
                         ],
                       ),
@@ -224,7 +247,7 @@ class _MainShellState extends State<MainShell> {
       StorefrontScreen(onOpenCart: () => _goToTab(1)),
       CartScreen(onBrowseStore: () => _goToTab(0)),
       const RetailerOrdersScreen(),
-      const WholesalerDashboardScreen(),
+      WholesalerDashboardScreen(onOpenCart: () => _goToTab(1)),
       const AdminDashboardScreen(),
     ];
 
@@ -259,7 +282,8 @@ class _MainShellState extends State<MainShell> {
       ),
       NavigationDestination(
         icon: Badge(
-          isLabelVisible: state.pendingVerificationProfiles.isNotEmpty,
+          isLabelVisible:
+              state.isAdmin && state.pendingVerificationProfiles.isNotEmpty,
           label: Text('${state.pendingVerificationProfiles.length}'),
           child: const Icon(Icons.admin_panel_settings_outlined),
         ),
@@ -335,11 +359,11 @@ class _MainShellState extends State<MainShell> {
               ),
               const SizedBox(width: 8),
 
-              // Account / Role / Mode Button
+              // Account Button
               Padding(
                 padding: const EdgeInsets.only(left: 12, top: 8, bottom: 8),
                 child: OutlinedButton.icon(
-                  onPressed: () => _showAccountAndModeSheet(context),
+                  onPressed: () => _showAccountSheet(context),
                   style: OutlinedButton.styleFrom(
                     padding: const EdgeInsets.symmetric(horizontal: 12),
                   ),
@@ -406,7 +430,7 @@ class _MainShellState extends State<MainShell> {
                     ),
                     NavigationRailDestination(
                       icon: Badge(
-                        isLabelVisible:
+                        isLabelVisible: state.isAdmin &&
                             state.pendingVerificationProfiles.isNotEmpty,
                         label: Text(
                             '${state.pendingVerificationProfiles.length}'),
@@ -438,33 +462,6 @@ class _MainShellState extends State<MainShell> {
                 ),
         );
       },
-    );
-  }
-}
-
-class _AccountSwitchChip extends StatelessWidget {
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  const _AccountSwitchChip({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return ChoiceChip(
-      label: Text(label),
-      selected: selected,
-      selectedColor: JomlaColors.oceanBlue,
-      labelStyle: TextStyle(
-        color: selected ? Colors.white : JomlaColors.navyDark,
-        fontWeight: FontWeight.w700,
-        fontSize: 12.5,
-      ),
-      onSelected: (_) => onTap(),
     );
   }
 }
