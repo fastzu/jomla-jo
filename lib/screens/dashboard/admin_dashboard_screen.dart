@@ -1,13 +1,18 @@
+import 'package:flutter/services.dart';
+import '../../widgets/jomla_toast.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/jod_formatter.dart';
 import '../../core/utils/whatsapp_helper.dart';
 import '../../models/order.dart';
 import '../../models/profile.dart';
+import '../../models/wallet.dart';
 import '../../state/app_state.dart';
 import '../../widgets/animated_containers.dart';
 import '../documents/invoice_preview_screen.dart';
+import 'admin_control_tabs.dart';
 
 class AdminDashboardScreen extends StatefulWidget {
   const AdminDashboardScreen({super.key});
@@ -23,7 +28,119 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 2, vsync: this);
+    _tabController = TabController(length: 5, vsync: this);
+  }
+
+  Future<void> _showQuickNotifyUserDialog(UserProfile targetUser) async {
+    final titleCtrl = TextEditingController(text: 'رسالة خاصة من إدارة جُملة');
+    final bodyCtrl = TextEditingController();
+    final sent = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(
+          'إرسال إشعار فوري إلى ${targetUser.businessName}',
+          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: titleCtrl,
+              decoration: const InputDecoration(labelText: 'عنوان الإشعار'),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: bodyCtrl,
+              maxLines: 3,
+              decoration: const InputDecoration(labelText: 'نص الرسالة'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('إلغاء'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('إرسال لهاتفه الآن'),
+          ),
+        ],
+      ),
+    );
+    final t = titleCtrl.text.trim();
+    final b = bodyCtrl.text.trim();
+    titleCtrl.dispose();
+    bodyCtrl.dispose();
+    if (sent != true || !mounted || t.isEmpty || b.isEmpty) return;
+
+    final res = await context.read<AppState>().adminSendTargetedNotification(
+          title: t,
+          body: b,
+          targetUserIds: [targetUser.id],
+        );
+    if (!mounted) return;
+    if (res.error == null) {
+      JomlaToast.success(context, 'تم إرسال الإشعار إلى ${targetUser.businessName} ✓');
+    } else {
+      JomlaToast.error(context, res.error!);
+    }
+  }
+
+  Future<void> _showApprovePayoutDialog(PayoutRequestModel req) async {
+    final refCtrl = TextEditingController();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text(
+          'تأكيد التحويل البنكي للتاجر',
+          style: TextStyle(fontWeight: FontWeight.w800),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'المستفيد: ${req.wholesalerName}\nالبنك: ${req.bankName}\nIBAN: ${req.iban}\nالمبلغ: ${JodFormatter.format(req.amount)}',
+              style: const TextStyle(fontSize: 13, height: 1.5),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: refCtrl,
+              decoration: const InputDecoration(
+                labelText: 'رقم الحوالة البنكية (مرجع البنك - اختياري)',
+                hintText: 'مثال: TRF-2026-9910',
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('إلغاء'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: JomlaColors.success,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('تأكيد التحويل البنكي ✓'),
+          ),
+        ],
+      ),
+    );
+    final bankRef = refCtrl.text.trim();
+    refCtrl.dispose();
+    if (confirmed != true || !mounted) return;
+
+    final err = await context.read<AppState>().adminProcessPayoutRequest(
+          requestId: req.id,
+          status: 'paid',
+          bankReference: bankRef.isEmpty ? null : bankRef,
+        );
+    if (!mounted) return;
+    JomlaToast.show(context, err ?? 'تم تأكيد التحويل البنكي للطلب ${req.wholesalerName} بنجاح ✓', type: err == null ? JomlaToastType.success : JomlaToastType.error);
   }
 
   @override
@@ -144,6 +261,12 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
         .where((p) => p.isVerified && !p.isAdmin)
         .toList();
     final orders = state.orders;
+    final payouts = state.payoutRequests;
+    final commPayments = state.commissionPayments;
+    final subscriptions = state.subscriptions;
+    final pendingWalletCount = state.pendingPayoutRequests.length +
+        state.pendingCommissionPayments.length +
+        state.pendingSubscriptions.length;
 
     final totalGmv = JodFormatter.round3(
       orders.fold<double>(0.0, (sum, o) => sum + o.totalAmount),
@@ -225,17 +348,32 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                   const SizedBox(height: 8),
                   TabBar(
                     controller: _tabController,
+                    isScrollable: true,
+                    tabAlignment: TabAlignment.start,
                     labelColor: JomlaColors.oceanBlue,
                     unselectedLabelColor: JomlaColors.textSecondary,
                     indicatorColor: JomlaColors.oceanBlue,
                     tabs: [
+                      const Tab(
+                        icon: Icon(Icons.dashboard_customize_outlined),
+                        text: 'التحكم والإعدادات',
+                      ),
                       Tab(
                         icon: const Icon(Icons.fact_check_outlined),
-                        text: 'مركز التوثيق (${pendingProfiles.length})',
+                        text: 'المستخدمون والتوثيق (${pendingProfiles.length})',
+                      ),
+                      Tab(
+                        icon: const Icon(Icons.campaign_outlined),
+                        text:
+                            'الإشعارات والخصومات (${state.discountCoupons.length})',
                       ),
                       Tab(
                         icon: const Icon(Icons.receipt_long_outlined),
-                        text: 'طلبات كليك والعمولات (${orders.length})',
+                        text: 'الطلبات وكليك (${orders.length})',
+                      ),
+                      Tab(
+                        icon: const Icon(Icons.account_balance_wallet_outlined),
+                        text: 'المحافظ والبنك ($pendingWalletCount)',
                       ),
                     ],
                   ),
@@ -248,7 +386,10 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
           child: TabBarView(
             controller: _tabController,
             children: [
-              // Tab 1: Verification Queue
+              // Tab 1: Full App Control, Analytics & Product Moderation
+              const AdminOverviewAndSettingsTab(),
+
+              // Tab 2: Users, Roles, Verification & Suspension
               ListView(
                 padding: const EdgeInsets.all(16),
                 children: [
@@ -291,15 +432,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                                   onApprove: () async {
                                     await state.approveProfile(p.id);
                                     if (!context.mounted) return;
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(
-                                        content: Text(
-                                            'تم اعتماد حساب "${p.businessName}" بنجاح!'),
-                                        backgroundColor: JomlaColors.success,
-                                        action: SnackBarAction(
-                                          label: 'إشعار واتساب',
-                                          textColor: Colors.white,
-                                          onPressed: () {
+                                    JomlaToast.show(context, 'تم اعتماد حساب "${p.businessName}" بنجاح!', type: JomlaToastType.success, actionLabel: 'إشعار واتساب', onAction: () {
                                             WhatsAppHelper
                                                 .sendAccountVerifiedNotification(
                                               phone: p.phone,
@@ -307,10 +440,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                                               businessName: p.businessName,
                                               role: p.role,
                                             );
-                                          },
-                                        ),
-                                      ),
-                                    );
+                                          });
                                   },
                                   onReject: () => state.rejectProfile(p.id),
                                 ),
@@ -331,55 +461,151 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                               padding: const EdgeInsets.only(bottom: 10),
                               child: JomlaCard(
                                 padding: const EdgeInsets.all(14),
-                                child: Row(
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
                                   children: [
-                                    const Icon(Icons.verified_rounded,
-                                        color: JomlaColors.success),
-                                    const SizedBox(width: 10),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            '${p.businessName} (${p.roleLabelAr})',
-                                            style: const TextStyle(
-                                              fontWeight: FontWeight.w800,
-                                              fontSize: 14,
-                                            ),
+                                    Row(
+                                      children: [
+                                        Icon(
+                                          p.isSuspended
+                                              ? Icons.block_rounded
+                                              : Icons.verified_rounded,
+                                          color: p.isSuspended
+                                              ? JomlaColors.danger
+                                              : JomlaColors.success,
+                                        ),
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                '${p.businessName} (${p.roleLabelAr})${p.isSuspended ? " — موقوف" : ""}',
+                                                style: const TextStyle(
+                                                  fontWeight: FontWeight.w800,
+                                                  fontSize: 14,
+                                                ),
+                                              ),
+                                              Text(
+                                                '${p.fullName} • ${p.phone} • ${p.city}',
+                                                style: const TextStyle(
+                                                  fontSize: 12,
+                                                  color:
+                                                      JomlaColors.textSecondary,
+                                                ),
+                                              ),
+                                            ],
                                           ),
-                                          Text(
-                                            '${p.fullName} • ${p.phone} • ${p.city}',
-                                            style: const TextStyle(
-                                              fontSize: 12,
-                                              color: JomlaColors.textSecondary,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
+                                        ),
+                                        DropdownButton<String>(
+                                          value: p.role,
+                                          underline: const SizedBox(),
+                                          items: const [
+                                            DropdownMenuItem(
+                                                value: 'retailer',
+                                                child: Text('صاحب محل')),
+                                            DropdownMenuItem(
+                                                value: 'wholesaler',
+                                                child: Text('تاجر جملة')),
+                                            DropdownMenuItem(
+                                                value: 'admin',
+                                                child: Text('مدير')),
+                                          ],
+                                          onChanged: (newRole) async {
+                                            if (newRole == null ||
+                                                newRole == p.role) {
+                                              return;
+                                            }
+                                            final err =
+                                                await state.adminManageUser(
+                                              userId: p.id,
+                                              role: newRole,
+                                            );
+                                            if (!context.mounted) return;
+                                            if (err == null) {
+                                              JomlaToast.success(context,
+                                                  'تم تغيير دور ${p.businessName} بنجاح ✓');
+                                            } else {
+                                              JomlaToast.error(context, err);
+                                            }
+                                          },
+                                        ),
+                                      ],
                                     ),
-                                    ElevatedButton.icon(
-                                      onPressed: () {
-                                        WhatsAppHelper
-                                            .sendAccountVerifiedNotification(
-                                          phone: p.phone,
-                                          fullName: p.fullName,
-                                          businessName: p.businessName,
-                                          role: p.role,
-                                        );
-                                      },
-                                      style: ElevatedButton.styleFrom(
-                                        backgroundColor: JomlaColors.whatsapp,
-                                        foregroundColor: Colors.white,
-                                        padding: const EdgeInsets.symmetric(
-                                            horizontal: 12, vertical: 10),
-                                      ),
-                                      icon: const Icon(Icons.chat_rounded,
-                                          size: 16),
-                                      label: const Text(
-                                        'إشعار التفعيل',
-                                        style: TextStyle(fontSize: 12),
-                                      ),
+                                    const SizedBox(height: 8),
+                                    Wrap(
+                                      spacing: 8,
+                                      runSpacing: 8,
+                                      children: [
+                                        OutlinedButton.icon(
+                                          onPressed: () =>
+                                              _showQuickNotifyUserDialog(p),
+                                          icon: const Icon(
+                                              Icons.notifications_active_outlined,
+                                              size: 16),
+                                          label: const Text('إرسال إشعار له'),
+                                        ),
+                                        OutlinedButton.icon(
+                                          onPressed: () async {
+                                            final err =
+                                                await state.adminManageUser(
+                                              userId: p.id,
+                                              isSuspended: !p.isSuspended,
+                                            );
+                                            if (!context.mounted) return;
+                                            if (err == null) {
+                                              JomlaToast.info(
+                                                context,
+                                                p.isSuspended
+                                                    ? 'تم فك إيقاف ${p.businessName}'
+                                                    : 'تم إيقاف حساب ${p.businessName} مؤقتاً',
+                                              );
+                                            } else {
+                                              JomlaToast.error(context, err);
+                                            }
+                                          },
+                                          style: OutlinedButton.styleFrom(
+                                            foregroundColor: p.isSuspended
+                                                ? JomlaColors.success
+                                                : JomlaColors.danger,
+                                          ),
+                                          icon: Icon(
+                                            p.isSuspended
+                                                ? Icons.check_circle_outline
+                                                : Icons.block_rounded,
+                                            size: 16,
+                                          ),
+                                          label: Text(p.isSuspended
+                                              ? 'إعادة التفعيل'
+                                              : 'إيقاف الحساب'),
+                                        ),
+                                        ElevatedButton.icon(
+                                          onPressed: () {
+                                            WhatsAppHelper
+                                                .sendAccountVerifiedNotification(
+                                              phone: p.phone,
+                                              fullName: p.fullName,
+                                              businessName: p.businessName,
+                                              role: p.role,
+                                            );
+                                          },
+                                          style: ElevatedButton.styleFrom(
+                                            backgroundColor:
+                                                JomlaColors.whatsapp,
+                                            foregroundColor: Colors.white,
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: 12, vertical: 10),
+                                          ),
+                                          icon: const Icon(Icons.chat_rounded,
+                                              size: 16),
+                                          label: const Text(
+                                            'واتساب',
+                                            style: TextStyle(fontSize: 12),
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ],
                                 ),
@@ -393,7 +619,10 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                 ],
               ),
 
-              // Tab 2: CliQ Payments & Orders Monitor
+              // Tab 3: Targeted Notifications & Discount Coupons (Custom Date Range!)
+              const AdminCampaignsAndDiscountsTab(),
+
+              // Tab 4: CliQ Payments & Orders Monitor
               ListView.separated(
                 padding: const EdgeInsets.all(16),
                 itemCount: orders.length,
@@ -414,6 +643,372 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                     ),
                   );
                 },
+              ),
+
+              // Tab 3: Wholesaler Bank Payouts & COD Commission Settlements
+              ListView(
+                padding: const EdgeInsets.all(16),
+                children: [
+                  Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 1060),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          const Text(
+                            'طلبات سحب أرباح التجار إلى البنوك (من حساب الشركة)',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 16,
+                              color: JomlaColors.navyDark,
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          if (payouts.isEmpty)
+                            const JomlaCard(
+                              child: Text(
+                                'لا توجد طلبات سحب بنكية حالياً.',
+                                style:
+                                    TextStyle(color: JomlaColors.textSecondary),
+                              ),
+                            )
+                          else
+                            ...payouts.map(
+                              (req) => Padding(
+                                padding: const EdgeInsets.only(bottom: 10),
+                                child: JomlaCard(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      Row(
+                                        children: [
+                                          Expanded(
+                                            child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                Text(
+                                                  '${req.wholesalerName} — ${JodFormatter.format(req.amount)}',
+                                                  style: const TextStyle(
+                                                    fontWeight: FontWeight.w900,
+                                                    fontSize: 15.5,
+                                                    color: JomlaColors.navyDark,
+                                                  ),
+                                                ),
+                                                Text(
+                                                  '${req.bankName} • صاحب الحساب: ${req.accountHolderName}',
+                                                  style: const TextStyle(
+                                                    fontSize: 12.5,
+                                                    color: JomlaColors
+                                                        .textSecondary,
+                                                  ),
+                                                ),
+                                                Text(
+                                                  'IBAN: ${req.iban}${req.cliqAlias != null ? " • CliQ: ${req.cliqAlias}" : ""}',
+                                                  style: const TextStyle(
+                                                    fontSize: 12,
+                                                    fontWeight: FontWeight.w700,
+                                                    color:
+                                                        JomlaColors.oceanBlue,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                          StatusPill(
+                                            text: req.statusLabelAr,
+                                            color: req.status == 'paid'
+                                                ? JomlaColors.success
+                                                : req.status == 'rejected'
+                                                    ? JomlaColors.danger
+                                                    : JomlaColors.warning,
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 10),
+                                      Wrap(
+                                        spacing: 8,
+                                        runSpacing: 8,
+                                        children: [
+                                          OutlinedButton.icon(
+                                            onPressed: () {
+                                              Clipboard.setData(
+                                                ClipboardData(text: req.iban),
+                                              );
+                                              JomlaToast.show(context, 'تم نسخ رقم الـ IBAN ✓', type: JomlaToastType.info);
+                                            },
+                                            icon: const Icon(Icons.copy_rounded,
+                                                size: 16),
+                                            label: const Text('نسخ IBAN'),
+                                          ),
+                                          if (req.status == 'pending' ||
+                                              req.status == 'processing') ...[
+                                            ElevatedButton.icon(
+                                              onPressed: () =>
+                                                  _showApprovePayoutDialog(req),
+                                              style: ElevatedButton.styleFrom(
+                                                backgroundColor:
+                                                    JomlaColors.success,
+                                                foregroundColor: Colors.white,
+                                              ),
+                                              icon: const Icon(
+                                                  Icons.check_circle_rounded,
+                                                  size: 17),
+                                              label: const Text(
+                                                  'تم التحويل البنكي'),
+                                            ),
+                                            OutlinedButton.icon(
+                                              onPressed: () async {
+                                                await state
+                                                    .adminProcessPayoutRequest(
+                                                  requestId: req.id,
+                                                  status: 'rejected',
+                                                );
+                                              },
+                                              style: OutlinedButton.styleFrom(
+                                                foregroundColor:
+                                                    JomlaColors.danger,
+                                              ),
+                                              icon: const Icon(
+                                                  Icons.cancel_outlined,
+                                                  size: 17),
+                                              label: const Text('رفض'),
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+
+                          const SizedBox(height: 20),
+                          const Text(
+                            'دفعات سداد عمولة طلبات الكاش (COD) من التجار',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 16,
+                              color: JomlaColors.navyDark,
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          if (commPayments.isEmpty)
+                            const JomlaCard(
+                              child: Text(
+                                'لا توجد دفعات عمولة مرسلة حالياً.',
+                                style:
+                                    TextStyle(color: JomlaColors.textSecondary),
+                              ),
+                            )
+                          else
+                            ...commPayments.map(
+                              (cp) => Padding(
+                                padding: const EdgeInsets.only(bottom: 10),
+                                child: JomlaCard(
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              '${cp.wholesalerName} — ${JodFormatter.format(cp.amount)}',
+                                              style: const TextStyle(
+                                                fontWeight: FontWeight.w800,
+                                                fontSize: 15,
+                                              ),
+                                            ),
+                                            Text(
+                                              'الطريقة: ${cp.paymentMethod == "card" ? "بطاقة / فيزا" : "تحويل كليك (CliQ)"} • ${cp.statusLabelAr}',
+                                              style: const TextStyle(
+                                                fontSize: 12,
+                                                color:
+                                                    JomlaColors.textSecondary,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      Wrap(
+                                        spacing: 8,
+                                        children: [
+                                          if (cp.receiptUrl != null)
+                                            OutlinedButton.icon(
+                                              onPressed: () =>
+                                                  _viewPrivateDocumentDialog(
+                                                title:
+                                                    'إيصال سداد عمولة — ${cp.wholesalerName}',
+                                                bucket: 'receipts',
+                                                storedValue: cp.receiptUrl,
+                                              ),
+                                              icon: const Icon(
+                                                  Icons.receipt_long_rounded,
+                                                  size: 16),
+                                              label: const Text('فحص الإيصال'),
+                                            ),
+                                          if (cp.status == 'pending') ...[
+                                            ElevatedButton.icon(
+                                              onPressed: () async {
+                                                await state
+                                                    .adminVerifyCommissionPayment(
+                                                  paymentId: cp.id,
+                                                  status: 'paid',
+                                                );
+                                              },
+                                              style: ElevatedButton.styleFrom(
+                                                backgroundColor:
+                                                    JomlaColors.success,
+                                                foregroundColor: Colors.white,
+                                              ),
+                                              icon: const Icon(
+                                                  Icons.verified_rounded,
+                                                  size: 16),
+                                              label:
+                                                  const Text('تأكيد الاستلام'),
+                                            ),
+                                            OutlinedButton.icon(
+                                              onPressed: () async {
+                                                await state
+                                                    .adminVerifyCommissionPayment(
+                                                  paymentId: cp.id,
+                                                  status: 'rejected',
+                                                );
+                                              },
+                                              style: OutlinedButton.styleFrom(
+                                                foregroundColor:
+                                                    JomlaColors.danger,
+                                              ),
+                                              icon: const Icon(
+                                                  Icons.close_rounded,
+                                                  size: 16),
+                                              label: const Text('رفض'),
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+
+                          const SizedBox(height: 20),
+                          const Text(
+                            'طلبات اشتراكات الباقات (كليك / فيزا)',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 16,
+                              color: JomlaColors.navyDark,
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          if (subscriptions.isEmpty)
+                            const JomlaCard(
+                              child: Text(
+                                'لا توجد طلبات اشتراك حالياً.',
+                                style:
+                                    TextStyle(color: JomlaColors.textSecondary),
+                              ),
+                            )
+                          else
+                            ...subscriptions.map(
+                              (sub) => Padding(
+                                padding: const EdgeInsets.only(bottom: 10),
+                                child: JomlaCard(
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              '${sub.userBusinessName} — ${sub.planNameAr} (${sub.cycleLabelAr})',
+                                              style: const TextStyle(
+                                                fontWeight: FontWeight.w800,
+                                                fontSize: 14.5,
+                                              ),
+                                            ),
+                                            Text(
+                                              '${JodFormatter.format(sub.amount)} • ${sub.paymentMethod == "card" ? "فيزا" : "كليك"} • ${sub.statusLabelAr}',
+                                              style: const TextStyle(
+                                                fontSize: 12,
+                                                color:
+                                                    JomlaColors.textSecondary,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      Wrap(
+                                        spacing: 8,
+                                        children: [
+                                          if (sub.receiptUrl != null)
+                                            OutlinedButton.icon(
+                                              onPressed: () =>
+                                                  _viewPrivateDocumentDialog(
+                                                title:
+                                                    'إيصال اشتراك — ${sub.userBusinessName}',
+                                                bucket: 'receipts',
+                                                storedValue: sub.receiptUrl,
+                                              ),
+                                              icon: const Icon(
+                                                  Icons.receipt_long_rounded,
+                                                  size: 16),
+                                              label: const Text('فحص الإيصال'),
+                                            ),
+                                          if (sub.status == 'pending') ...[
+                                            ElevatedButton.icon(
+                                              onPressed: () async {
+                                                await state
+                                                    .adminActivateSubscription(
+                                                  subId: sub.id,
+                                                  approve: true,
+                                                );
+                                              },
+                                              style: ElevatedButton.styleFrom(
+                                                backgroundColor:
+                                                    JomlaColors.success,
+                                                foregroundColor: Colors.white,
+                                              ),
+                                              icon: const Icon(
+                                                  Icons.verified_rounded,
+                                                  size: 16),
+                                              label: const Text('تفعيل الباقة'),
+                                            ),
+                                            OutlinedButton.icon(
+                                              onPressed: () async {
+                                                await state
+                                                    .adminActivateSubscription(
+                                                  subId: sub.id,
+                                                  approve: false,
+                                                );
+                                              },
+                                              style: OutlinedButton.styleFrom(
+                                                foregroundColor:
+                                                    JomlaColors.danger,
+                                              ),
+                                              icon: const Icon(
+                                                  Icons.close_rounded,
+                                                  size: 16),
+                                              label: const Text('رفض'),
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
@@ -562,7 +1157,7 @@ class _AdminOrderCard extends StatelessWidget {
                       ),
                     ),
                     Text(
-                      '${order.paymentLabelAr} • ${order.deliveryLabelAr} (${order.shippingCity ?? "عمّان"})',
+                      '${order.paymentLabelAr} (${order.paymentStatusLabelAr}) • ${order.deliveryLabelAr} (${order.shippingCity ?? "عمّان"})',
                       style: const TextStyle(
                         fontSize: 12,
                         color: JomlaColors.textSecondary,
@@ -628,7 +1223,17 @@ class _AdminOrderCard extends StatelessWidget {
               ),
               Wrap(
                 spacing: 8,
+                runSpacing: 8,
                 children: [
+                  if (order.effectiveGoogleMapsUrl != null)
+                    OutlinedButton.icon(
+                      onPressed: () => launchUrl(
+                        Uri.parse(order.effectiveGoogleMapsUrl!),
+                        mode: LaunchMode.externalApplication,
+                      ),
+                      icon: const Icon(Icons.map_rounded, size: 17),
+                      label: const Text('موقع Google Maps'),
+                    ),
                   if (order.paymentMethod == 'cliq')
                     ElevatedButton.icon(
                       onPressed: onViewReceipt,
@@ -639,6 +1244,23 @@ class _AdminOrderCard extends StatelessWidget {
                       ),
                       icon: const Icon(Icons.receipt_long_rounded, size: 17),
                       label: const Text('فحص إيصال CliQ'),
+                    ),
+                  if (order.paymentMethod == 'cliq' &&
+                      order.paymentStatus != 'paid')
+                    ElevatedButton.icon(
+                      onPressed: () async {
+                        await state.confirmOrderPayment(order.id);
+                        if (!context.mounted) return;
+                        JomlaToast.show(context, 'تم تأكيد استلام تحويل كليك للطلب ${order.orderNumber} وتحويله للتجهيز ✓', type: JomlaToastType.success);
+                      },
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: JomlaColors.success,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 10),
+                      ),
+                      icon: const Icon(Icons.verified_rounded, size: 17),
+                      label: const Text('تأكيد استلام كليك'),
                     ),
                   OutlinedButton.icon(
                     onPressed: () {

@@ -1,9 +1,18 @@
+import 'dart:convert';
+import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:jomla_jo/core/config/supabase_config.dart';
 import 'package:jomla_jo/core/utils/jod_formatter.dart';
+import 'package:jomla_jo/core/utils/security_validator.dart';
 import 'package:jomla_jo/core/utils/whatsapp_helper.dart';
 import 'package:jomla_jo/models/category.dart';
+import 'package:jomla_jo/models/discount_coupon.dart';
+import 'package:jomla_jo/models/order.dart';
+import 'package:jomla_jo/models/subscription.dart';
+import 'package:jomla_jo/models/wallet.dart';
 import 'package:jomla_jo/services/excel_import_service.dart';
+import 'package:jomla_jo/services/license_qr_service.dart';
+import 'package:jomla_jo/widgets/map_location_picker.dart';
 
 void main() {
   group('JOD 3-Decimal Arithmetic & Formatting', () {
@@ -97,14 +106,362 @@ void main() {
       expect(result.validProducts.first.pricePerUnit, 18.500);
       expect(result.validProducts.first.categoryId, 'cat-kitchen');
       expect(result.validProducts.last.categoryId, 'cat-linens');
+      expect(result.validProducts.last.unitType, 'دزينة 12 حبة');
+    });
+
+    test('parses Arabic headers with parentheses, typos, and NaN cleanly', () {
+      final csv =
+          'اسم المنتج (title),وصف المنتج,االقسم,وحدة التعبئة,عدد القطع بالوحدة,سعر الوحدة,اقل كمية MOQ ,المخزون,صورة المنتج\n'
+          'سلة,سلة,بياضات و مفروشات,قطعة,24,10,1,20,NaN\n';
+      final categories = [
+        CategoryModel(
+          id: 'cat-linens',
+          nameAr: 'بياضات ومفروشات',
+          slug: 'linens',
+          createdAt: DateTime(2026),
+        ),
+      ];
+      final res = ExcelImportService.parseFile(
+        bytes: Uint8List.fromList(utf8.encode(csv)),
+        fileName: 'Book1.csv',
+        wholesalerId: 'w-1',
+        categories: categories,
+      );
+      expect(res.errors, isEmpty);
+      expect(res.validProducts.length, 1);
+      final p = res.validProducts.first;
+      expect(p.title, 'سلة');
+      expect(p.description, 'سلة');
+      expect(p.categoryId, 'cat-linens');
+      expect(p.unitType, 'قطعة');
+      expect(p.unitsPerPack, 24);
+      expect(p.pricePerUnit, 10.000);
+      expect(p.moq, 1);
+      expect(p.stockQuantity, 20);
+      expect(p.images, isEmpty);
     });
   });
 
-  group('Security Config Check', () {
+  group('Wholesaler Wallet, Bank Payouts & Automatic COD Commission Netting', () {
+    test('deducts COD 5% commission automatically from Visa earnings in company bank',
+        () {
+      final visaSub = SubOrderModel(
+        id: 'sub-visa',
+        parentOrderId: 'ord-1',
+        wholesalerId: 'w-1',
+        subtotal: 200.000,
+        commissionAmount: 10.000,
+        wholesalerPayout: 190.000,
+        status: 'packed',
+        paymentMethod: 'card',
+        paymentStatus: 'paid',
+        parentOrderStatus: 'processing',
+        createdAt: DateTime(2026, 5, 1),
+      );
+      final codSub = SubOrderModel(
+        id: 'sub-cod',
+        parentOrderId: 'ord-2',
+        wholesalerId: 'w-1',
+        subtotal: 100.000,
+        commissionAmount: 5.000,
+        wholesalerPayout: 95.000,
+        status: 'packed',
+        paymentMethod: 'cod',
+        paymentStatus: 'unpaid',
+        parentOrderStatus: 'processing',
+        createdAt: DateTime(2026, 5, 2),
+      );
+
+      final summary = WalletSummary.compute(
+        subOrders: [visaSub, codSub],
+        payouts: const [],
+        commissionPayments: const [],
+      );
+
+      // 190.000 Visa net - 5.000 COD commission = 185.000 withdrawable to bank!
+      expect(summary.electronicNetEarnings, 190.000);
+      expect(summary.codCommissionOwed, 5.000);
+      expect(summary.codCommissionAutoDeducted, 5.000);
+      expect(summary.withdrawableBalance, 185.000);
+      expect(summary.commissionDue, 0.000);
+    });
+
+    test('shows commissionDue when wholesaler has COD orders and no Visa balance',
+        () {
+      final codSub = SubOrderModel(
+        id: 'sub-cod',
+        parentOrderId: 'ord-3',
+        wholesalerId: 'w-1',
+        subtotal: 100.000,
+        commissionAmount: 5.000,
+        wholesalerPayout: 95.000,
+        status: 'packed',
+        paymentMethod: 'cod',
+        paymentStatus: 'unpaid',
+        parentOrderStatus: 'processing',
+        createdAt: DateTime(2026, 5, 2),
+      );
+
+      final unpaidSummary = WalletSummary.compute(
+        subOrders: [codSub],
+        payouts: const [],
+        commissionPayments: const [],
+      );
+      expect(unpaidSummary.withdrawableBalance, 0.000);
+      expect(unpaidSummary.commissionDue, 5.000);
+
+      // Once wholesaler pays 5.000 JOD commission and admin confirms ('paid')
+      final settledSummary = WalletSummary.compute(
+        subOrders: [codSub],
+        payouts: const [],
+        commissionPayments: [
+          CommissionPaymentModel(
+            id: 'cp-1',
+            wholesalerId: 'w-1',
+            amount: 5.000,
+            paymentMethod: 'cliq',
+            status: 'paid',
+            createdAt: DateTime(2026, 5, 3),
+          ),
+        ],
+      );
+      expect(settledSummary.commissionDue, 0.000);
+      expect(settledSummary.withdrawableBalance, 0.000);
+    });
+  });
+
+  group('Security Regression Suite (OWASP API + MASVS + DevSecOps)', () {
     test('does not hardcode Supabase credentials in Dart source', () {
-      // Without --dart-define, both must be empty strings (never hardcoded).
       expect(SupabaseConfig.url, isEmpty);
       expect(SupabaseConfig.anonKey, isEmpty);
+    });
+
+    test('blocks SSRF, localhost, private IPs, and non-HTTPS schemes', () {
+      expect(SecurityValidator.isSafeHttpsUrl('javascript:alert(1)'), false);
+      expect(SecurityValidator.isSafeHttpsUrl('file:///etc/passwd'), false);
+      expect(SecurityValidator.isSafeHttpsUrl('http://example.com/a.jpg'), false);
+      expect(SecurityValidator.isSafeHttpsUrl('https://localhost/admin'), false);
+      expect(SecurityValidator.isSafeHttpsUrl('https://127.0.0.1/secret'), false);
+      expect(
+        SecurityValidator.isSafeHttpsUrl('https://169.254.169.254/latest/meta-data'),
+        false,
+      );
+      expect(SecurityValidator.isSafeHttpsUrl('https://192.168.1.10/img.png'), false);
+      expect(
+        SecurityValidator.isSafeHttpsUrl('https://images.unsplash.com/photo-123'),
+        true,
+      );
+    });
+
+    test('neutralizes Excel/CSV formula injection prefixes', () {
+      expect(
+        SecurityValidator.sanitizeSpreadsheetText('=CMD|\' /C calc\'!A0'),
+        'CMD|\' /C calc\'!A0',
+      );
+      expect(
+        SecurityValidator.sanitizeSpreadsheetText('+SUM(A1:A5)'),
+        'SUM(A1:A5)',
+      );
+      expect(
+        SecurityValidator.sanitizeSpreadsheetText('@HYPERLINK("http://evil")'),
+        'HYPERLINK("http://evil")',
+      );
+    });
+
+    test('rejects disguised non-image uploads via magic-byte inspection', () {
+      final maliciousScript = Uint8List.fromList(
+        '<script>alert("xss")</script>'.codeUnits,
+      );
+      expect(
+        SecurityValidator.validateImageUpload(maliciousScript, 'license.jpg'),
+        isNotNull,
+      );
+
+      final validPng = Uint8List.fromList([
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D,
+      ]);
+      expect(
+        SecurityValidator.validateImageUpload(validPng, 'license.png'),
+        isNull,
+      );
+
+      final validJpeg = Uint8List.fromList([
+        0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01,
+      ]);
+      expect(
+        SecurityValidator.validateImageUpload(validJpeg, 'receipt.jpg'),
+        isNull,
+      );
+      expect(
+        SecurityValidator.validateImageUpload(validJpeg, 'receipt.jfif'),
+        isNull,
+      );
+      expect(
+        SecurityValidator.validateImageUpload(validJpeg, 'web_blob_upload'),
+        isNull,
+      );
+      expect(
+        SecurityValidator.validateImageUpload(validJpeg, 'fake.svg'),
+        isNotNull,
+      );
+    });
+
+    test('enforces registration password policy & masks internal errors', () {
+      expect(SecurityValidator.validateRegistrationPassword('123456'), isNotNull);
+      expect(SecurityValidator.validateRegistrationPassword('abcdefgh'), isNotNull);
+      expect(SecurityValidator.validateRegistrationPassword('Jomla2026'), isNull);
+
+      final masked = SecurityValidator.safeUserError(
+        Exception('Assertion failed: file:///C:/secret/path/supabase.dart:46:7'),
+        'خطأ آمن للمستخدم',
+      );
+      expect(masked, 'خطأ آمن للمستخدم');
+      expect(masked.contains('file:///'), false);
+    });
+  });
+
+  group('Automatic Jordanian License QR & Expiry Verification', () {
+    test('detects official Jordanian government license QR, expiry date & ID',
+        () {
+      final res = LicenseQrService.analyzeQrPayload(
+        'https://services.ammancity.gov.jo/license/verify?id=202698765&exp=31/12/2026',
+      );
+      expect(res.found, true);
+      expect(res.isOfficialJordanSource, true);
+      expect(res.extractedLicenseNumber, '202698765');
+      expect(res.extractedExpiryDate, DateTime(2026, 12, 31));
+    });
+
+    test('rejects invalid short non-official QR payload', () {
+      final res = LicenseQrService.analyzeQrPayload('hello');
+      expect(res.found, true);
+      expect(res.isOfficialJordanSource, false);
+      expect(res.extractedExpiryDate, isNull);
+    });
+  });
+
+  group('Google Maps Location Picker Parser', () {
+    test('parses @lat,lng, query=lat,lng, !3d..!4d.., and raw coords', () {
+      final atUrl = MapLocationPickerDialog.parseGoogleMapsInput(
+        'https://www.google.com/maps/place/Amman/@31.953949,35.910635,15z',
+      );
+      expect(atUrl, isNotNull);
+      expect(atUrl!.latitude, closeTo(31.953949, 0.0001));
+      expect(atUrl.longitude, closeTo(35.910635, 0.0001));
+
+      final queryUrl = MapLocationPickerDialog.parseGoogleMapsInput(
+        'https://www.google.com/maps/search/?api=1&query=32.556800,35.846900',
+      );
+      expect(queryUrl, isNotNull);
+      expect(queryUrl!.latitude, closeTo(32.5568, 0.0001));
+      expect(queryUrl.longitude, closeTo(35.8469, 0.0001));
+
+      final dataUrl = MapLocationPickerDialog.parseGoogleMapsInput(
+        'https://www.google.com/maps/place/Test/data=!3d29.5321!4d35.0063',
+      );
+      expect(dataUrl, isNotNull);
+      expect(dataUrl!.latitude, closeTo(29.5321, 0.0001));
+
+      final raw = MapLocationPickerDialog.parseGoogleMapsInput('32.0728, 36.0880');
+      expect(raw, isNotNull);
+      expect(raw!.googleMapsUrl, contains('32.072800,36.088000'));
+
+      expect(MapLocationPickerDialog.parseGoogleMapsInput('not a map'), isNull);
+    });
+  });
+
+  group('5-Minute Customer Cancel Window & Subscription Plans', () {
+    test('allows customer cancellation only within first 5 minutes while pending',
+        () {
+      final freshOrder = MasterOrderModel(
+        id: 'o-1',
+        orderNumber: 'ORD-2026-100001',
+        retailerId: 'r-1',
+        totalAmount: 50.000,
+        shippingFee: 3.000,
+        deliveryMethod: 'delivery',
+        paymentMethod: 'cod',
+        status: 'pending',
+        createdAt: DateTime.now().subtract(const Duration(minutes: 2)),
+      );
+      expect(freshOrder.canCustomerCancel, true);
+      expect(freshOrder.cancelRemainingDuration.inSeconds, greaterThan(100));
+
+      final expiredOrder = MasterOrderModel(
+        id: 'o-2',
+        orderNumber: 'ORD-2026-100002',
+        retailerId: 'r-1',
+        totalAmount: 50.000,
+        shippingFee: 3.000,
+        deliveryMethod: 'delivery',
+        paymentMethod: 'cod',
+        status: 'pending',
+        createdAt: DateTime.now().subtract(const Duration(minutes: 6)),
+      );
+      expect(expiredOrder.canCustomerCancel, false);
+      expect(expiredOrder.cancelRemainingDuration, Duration.zero);
+    });
+
+    test('provides 3 subscription tiers with lower platform commissions', () {
+      expect(SubscriptionPlanInfo.allPlans.length, 3);
+      expect(SubscriptionPlanInfo.byCode('free').commissionPercent, 5.0);
+      expect(SubscriptionPlanInfo.byCode('pro').commissionPercent, 3.5);
+      expect(SubscriptionPlanInfo.byCode('enterprise').commissionPercent, 2.5);
+    });
+  });
+
+  group('Targeted Discount Coupons (Custom Date Range & Specific Users)', () {
+    test('enforces custom registration date range, role, and specific user IDs',
+        () {
+      final coupon = DiscountCouponModel(
+        id: 'c-1',
+        code: 'DEC2026',
+        title: 'خصم لمسجلي 2 ديسمبر',
+        discountType: 'percent',
+        discountValue: 15,
+        minOrderAmount: 50.000,
+        targetRole: 'retailer',
+        targetUserIds: const ['u-1', 'u-2'],
+        registeredFrom: DateTime(2026, 12, 1),
+        registeredTo: DateTime(2026, 12, 3),
+        createdAt: DateTime(2026, 12, 3),
+      );
+
+      // Eligible user registered inside custom date window
+      expect(
+        coupon.calculateDiscountFor(
+          subtotal: 100.000,
+          userId: 'u-1',
+          userRole: 'retailer',
+          userCity: 'عمّان',
+          userRegisteredAt: DateTime(2026, 12, 2),
+        ),
+        15.000,
+      );
+
+      // Ineligible: registered outside custom date range
+      expect(
+        coupon.calculateDiscountFor(
+          subtotal: 100.000,
+          userId: 'u-1',
+          userRole: 'retailer',
+          userCity: 'عمّان',
+          userRegisteredAt: DateTime(2026, 11, 20),
+        ),
+        0.000,
+      );
+
+      // Ineligible: not in targetUserIds
+      expect(
+        coupon.calculateDiscountFor(
+          subtotal: 100.000,
+          userId: 'u-99',
+          userRole: 'retailer',
+          userCity: 'عمّان',
+          userRegisteredAt: DateTime(2026, 12, 2),
+        ),
+        0.000,
+      );
     });
   });
 }

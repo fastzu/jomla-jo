@@ -1,8 +1,10 @@
 import 'package:material_ui/material_ui.dart';
+import '../../widgets/jomla_toast.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/jod_formatter.dart';
+import '../../core/utils/security_validator.dart';
 import '../../state/app_state.dart';
 import '../../widgets/animated_containers.dart';
 import '../../widgets/price_gate_badge.dart';
@@ -121,8 +123,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                         ),
                       ),
                     ],
-                    if (product.videoUrl != null &&
-                        product.videoUrl!.isNotEmpty) ...[
+                    if (SecurityValidator.isSafeHttpsUrl(product.videoUrl)) ...[
                       const SizedBox(height: 12),
                       JomlaCard(
                         padding: const EdgeInsets.symmetric(
@@ -387,23 +388,10 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                                     child: ElevatedButton.icon(
                                       onPressed: () {
                                         state.addToCart(product, quantity: qty);
-                                        ScaffoldMessenger.of(context)
-                                            .showSnackBar(
-                                          SnackBar(
-                                            content: Text(
-                                                'تمت إضافة $qty × ${product.unitType} إلى السلة'),
-                                            backgroundColor:
-                                                JomlaColors.success,
-                                            action: SnackBarAction(
-                                              label: 'اذهب للسلة',
-                                              textColor: Colors.white,
-                                              onPressed: () {
+                                        JomlaToast.show(context, 'تمت إضافة $qty × ${product.unitType} إلى السلة', type: JomlaToastType.success, actionLabel: 'اذهب للسلة', onAction: () {
                                                 Navigator.pop(context);
                                                 widget.onOpenCart();
-                                              },
-                                            ),
-                                          ),
-                                        );
+                                              });
                                       },
                                       icon: const Icon(
                                           Icons.add_shopping_cart_rounded),

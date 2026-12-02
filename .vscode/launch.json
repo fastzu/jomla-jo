@@ -1,0 +1,32 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Jomla.jo (Debug with .env.json)",
+      "request": "launch",
+      "type": "dart",
+      "args": [
+        "--dart-define-from-file=.env.json"
+      ]
+    },
+    {
+      "name": "Jomla.jo (Chrome with .env.json)",
+      "request": "launch",
+      "type": "dart",
+      "deviceId": "chrome",
+      "args": [
+        "--dart-define-from-file=.env.json",
+        "--web-port=3000"
+      ]
+    },
+    {
+      "name": "Jomla.jo (Windows with .env.json)",
+      "request": "launch",
+      "type": "dart",
+      "deviceId": "windows",
+      "args": [
+        "--dart-define-from-file=.env.json"
+      ]
+    }
+  ]
+}

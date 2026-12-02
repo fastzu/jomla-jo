@@ -5,6 +5,9 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build-ios:
     runs-on: macos-latest
@@ -12,6 +15,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
@@ -41,15 +46,19 @@ jobs:
             --dart-define=SUPABASE_URL="$SUPABASE_URL" \
             --dart-define=SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY"
 
-      - name: Package into unsigned IPA
+      - name: Package into unsigned IPA & generate SHA-256 checksum
         run: |
-          rm -rf Payload jomla_jo.ipa
+          rm -rf Payload jomla_jo.ipa jomla_jo.ipa.sha256
           mkdir -p Payload
           cp -r build/ios/iphoneos/Runner.app Payload/
           zip -r -y jomla_jo.ipa Payload
+          shasum -a 256 jomla_jo.ipa > jomla_jo.ipa.sha256
 
-      - name: Upload Unsigned IPA Artifact
+      - name: Upload Unsigned IPA Artifact & Checksum
         uses: actions/upload-artifact@v4
         with:
           name: jomla_jo-unsigned-ipa
-          path: jomla_jo.ipa
+          path: |
+            jomla_jo.ipa
+            jomla_jo.ipa.sha256
+          retention-days: 14

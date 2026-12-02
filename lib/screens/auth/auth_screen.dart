@@ -1,11 +1,16 @@
 import 'dart:typed_data';
+import '../../widgets/jomla_toast.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import '../../core/config/supabase_config.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/security_validator.dart';
+import '../../services/license_qr_service.dart';
 import '../../state/app_state.dart';
 import '../../widgets/animated_containers.dart';
+import '../../widgets/google_logo_icon.dart';
 import '../../widgets/jomla_logo.dart';
 import '../legal/legal_screen.dart';
 
@@ -36,6 +41,10 @@ class _AuthScreenState extends State<AuthScreen> {
 
   Uint8List? _licenseBytes;
   String? _licenseFileName;
+  LicenseQrScanResult? _qrScan;
+  DateTime? _licenseExpiryDate;
+  final _licenseQrCtrl = TextEditingController();
+  final _licenseNumCtrl = TextEditingController();
   bool _obscurePassword = true;
   bool _acceptedLegal = false;
   String? _errorMsg;
@@ -56,19 +65,45 @@ class _AuthScreenState extends State<AuthScreen> {
     _addressCtrl.dispose();
     _bioCtrl.dispose();
     _minOrderCtrl.dispose();
+    _licenseQrCtrl.dispose();
+    _licenseNumCtrl.dispose();
     super.dispose();
   }
 
   Future<void> _pickLicenseImage() async {
     final picker = ImagePicker();
     final picked =
-        await picker.pickImage(source: ImageSource.gallery, imageQuality: 82);
+        await picker.pickImage(source: ImageSource.gallery, imageQuality: 90);
     if (picked == null) return;
     final bytes = await picked.readAsBytes();
+    final scan = LicenseQrService.scanFromImageBytes(bytes);
     setState(() {
       _licenseBytes = bytes;
       _licenseFileName = picked.name;
+      _qrScan = scan;
+      if (scan.found && scan.rawQr != null) {
+        _licenseQrCtrl.text = scan.rawQr!;
+      }
+      if (scan.extractedExpiryDate != null) {
+        _licenseExpiryDate = scan.extractedExpiryDate;
+      }
+      if (scan.extractedLicenseNumber != null) {
+        _licenseNumCtrl.text = scan.extractedLicenseNumber!;
+      }
     });
+  }
+
+  Future<void> _pickExpiryDate() async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _licenseExpiryDate ?? DateTime(now.year, 12, 31),
+      firstDate: DateTime(now.year - 5),
+      lastDate: DateTime(now.year + 15),
+    );
+    if (picked != null) {
+      setState(() => _licenseExpiryDate = picked);
+    }
   }
 
   Future<void> _submit() async {
@@ -77,11 +112,30 @@ class _AuthScreenState extends State<AuthScreen> {
 
     final appState = context.read<AppState>();
     String? err;
+    bool autoVerified = false;
+    String? infoMessage;
+
     if (_isRegister) {
       if (_licenseBytes == null) {
         setState(() {
           _errorMsg =
               'يرجى رفع صورة رخصة المهن أو السجل التجاري لإتمام طلب التوثيق.';
+        });
+        return;
+      }
+      if (_licenseExpiryDate == null) {
+        setState(() {
+          _errorMsg =
+              'يرجى تحديد تاريخ انتهاء صلاحية الرخصة لإتمام التحقق التلقائي.';
+        });
+        return;
+      }
+      final today = DateTime.now();
+      if (_licenseExpiryDate!
+          .isBefore(DateTime(today.year, today.month, today.day))) {
+        setState(() {
+          _errorMsg =
+              'تاريخ صلاحية الرخصة منتهٍ! يرجى رفع رخصة مهن سارية المفعول.';
         });
         return;
       }
@@ -92,7 +146,7 @@ class _AuthScreenState extends State<AuthScreen> {
         });
         return;
       }
-      err = await appState.registerAndOnboard(
+      final res = await appState.registerAndOnboard(
         email: _emailCtrl.text.trim(),
         password: _passwordCtrl.text.trim(),
         role: _selectedRole,
@@ -105,7 +159,13 @@ class _AuthScreenState extends State<AuthScreen> {
         minOrderAmount: double.tryParse(_minOrderCtrl.text.trim()) ?? 0.000,
         licenseBytes: _licenseBytes,
         licenseFileName: _licenseFileName,
+        licenseQrPayload: _licenseQrCtrl.text.trim(),
+        licenseExpiryDate: _licenseExpiryDate,
+        licenseNumber: _licenseNumCtrl.text.trim(),
       );
+      err = res.error;
+      autoVerified = res.autoVerified;
+      infoMessage = res.infoMessage;
     } else {
       err = await appState.signIn(
         email: _emailCtrl.text.trim(),
@@ -115,31 +175,19 @@ class _AuthScreenState extends State<AuthScreen> {
 
     if (!mounted) return;
     if (err == 'EMAIL_CONFIRM_REQUIRED') {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'تم إنشاء الحساب وحفظ بياناتك في قاعدة البيانات! يرجى تفعيل الرابط المرسل لبريدك الإلكتروني ثم تسجيل الدخول.',
-          ),
-          backgroundColor: JomlaColors.oceanBlue,
-          duration: Duration(seconds: 6),
-        ),
-      );
+      JomlaToast.show(context, 'تم إنشاء الحساب! يرجى تأكيد البريد الإلكتروني ثم تسجيل الدخول لرفع وتوثيق الرخصة.', type: JomlaToastType.info);
       setState(() => _isRegister = false);
       return;
     }
     if (err != null) {
       setState(() => _errorMsg = err);
     } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            _isRegister
-                ? 'تم إنشاء الحساب وإرسال الرخصة للتوثيق بنجاح! ستظهر أسعار الجملة فور اعتماد الإدارة.'
-                : 'تم تسجيل الدخول بنجاح!',
-          ),
-          backgroundColor: JomlaColors.success,
-        ),
-      );
+      JomlaToast.show(context, _isRegister
+                ? (infoMessage ??
+                    (autoVerified
+                        ? 'تم توثيق حسابك تلقائياً بنجاح عبر QR الرخصة!'
+                        : 'تم إنشاء الحساب ورفع الرخصة بنجاح!'))
+                : 'تم تسجيل الدخول بنجاح!', type: JomlaToastType.success, duration: const Duration(seconds: 5));
       Navigator.of(context).pop();
     }
   }
@@ -165,7 +213,7 @@ class _AuthScreenState extends State<AuthScreen> {
                 ),
                 const SizedBox(height: 12),
                 const Text(
-                  'سوق الجملة الأردني B2B لأصحاب المحلات والمستودعات',
+                  'سوق الجملة الأردني لأصحاب المحلات والمستودعات',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     color: JomlaColors.textSecondary,
@@ -310,6 +358,10 @@ class _AuthScreenState extends State<AuthScreen> {
                             ),
                           ),
                           validator: (v) {
+                            if (_isRegister) {
+                              return SecurityValidator
+                                  .validateRegistrationPassword(v);
+                            }
                             if (v == null || v.length < 6) {
                               return 'كلمة المرور يجب أن تكون 6 أحرف على الأقل';
                             }
@@ -471,10 +523,65 @@ class _AuthScreenState extends State<AuthScreen> {
                                 ],
                                 OutlinedButton.icon(
                                   onPressed: _pickLicenseImage,
-                                  icon: const Icon(Icons.upload_file_rounded),
+                                  icon: const Icon(Icons.qr_code_scanner_rounded),
                                   label: Text(_licenseBytes == null
-                                      ? 'رفع صورة الرخصة'
+                                      ? 'رفع صورة الرخصة (فحص QR تلقائي)'
                                       : 'تغيير صورة الرخصة'),
+                                ),
+                                if (_qrScan != null) ...[
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    _qrScan!.found &&
+                                            _qrScan!.isOfficialJordanSource
+                                        ? '✓ تمت قراءة رمز QR رسمي من الرخصة — سيتم التوثيق تلقائياً!'
+                                        : (_qrScan!.found
+                                            ? 'تمت قراءة QR: ${_qrScan!.rawQr}'
+                                            : 'لم يُلتقط QR من الصورة — يمكنك إدخال رابط QR أو تركه للمراجعة اليدوية.'),
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                      color: _qrScan!.found &&
+                                              _qrScan!.isOfficialJordanSource
+                                          ? JomlaColors.success
+                                          : JomlaColors.textSecondary,
+                                    ),
+                                  ),
+                                ],
+                                const SizedBox(height: 10),
+                                TextFormField(
+                                  controller: _licenseQrCtrl,
+                                  decoration: const InputDecoration(
+                                    labelText:
+                                        'رابط / محتوى QR الرخصة (يُعبّأ تلقائياً)',
+                                    isDense: true,
+                                    prefixIcon: Icon(Icons.qr_code_rounded),
+                                  ),
+                                ),
+                                const SizedBox(height: 10),
+                                InkWell(
+                                  onTap: _pickExpiryDate,
+                                  borderRadius: BorderRadius.circular(14),
+                                  child: InputDecorator(
+                                    decoration: const InputDecoration(
+                                      labelText:
+                                          'تاريخ انتهاء صلاحية الرخصة (إلزامي للتحقق التلقائي)',
+                                      isDense: true,
+                                      prefixIcon:
+                                          Icon(Icons.event_available_rounded),
+                                    ),
+                                    child: Text(
+                                      _licenseExpiryDate != null
+                                          ? DateFormat('yyyy-MM-dd')
+                                              .format(_licenseExpiryDate!)
+                                          : 'اضغط لاختيار تاريخ الانتهاء',
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                        color: _licenseExpiryDate == null
+                                            ? JomlaColors.textMuted
+                                            : JomlaColors.navyDark,
+                                      ),
+                                    ),
+                                  ),
                                 ),
                               ],
                             ),
@@ -556,6 +663,100 @@ class _AuthScreenState extends State<AuthScreen> {
                             label: Text(_isRegister
                                 ? 'إرسال طلب التسجيل والتوثيق'
                                 : 'دخول إلى جُملة'),
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        const Row(
+                          children: [
+                            Expanded(child: Divider()),
+                            Padding(
+                              padding: EdgeInsets.symmetric(horizontal: 10),
+                              child: Text(
+                                'أو التسجيل السريع عبر',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: JomlaColors.textSecondary,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            Expanded(child: Divider()),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+
+                        // Google Sign-In (Official Google Branding)
+                        SizedBox(
+                          height: 48,
+                          child: OutlinedButton(
+                            style: OutlinedButton.styleFrom(
+                              backgroundColor: Colors.white,
+                              foregroundColor: const Color(0xFF1F1F1F),
+                              side: const BorderSide(
+                                color: Color(0xFFDADCE0),
+                                width: 1.2,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                            ),
+                            onPressed: appState.isLoading
+                                ? null
+                                : () async {
+                                    setState(() => _errorMsg = null);
+                                    final err =
+                                        await appState.signInWithGoogle();
+                                    if (!mounted) return;
+                                    if (err != null) {
+                                      setState(() => _errorMsg = err);
+                                    }
+                                  },
+                            child: const Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                GoogleLogoIcon(size: 20),
+                                SizedBox(width: 10),
+                                Text(
+                                  'المتابعة باستخدام Google',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 14,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+
+                        // Apple Sign-In (Disabled until Apple Developer Account / Merchant ID is active)
+                        SizedBox(
+                          height: 48,
+                          child: OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              backgroundColor: const Color(0xFFF3F4F6),
+                              foregroundColor: JomlaColors.textMuted,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                            ),
+                            onPressed: SupabaseConfig.enableAppleSignIn
+                                ? () {}
+                                : null,
+                            icon: const Icon(Icons.apple, size: 22),
+                            label: const Text(
+                              'المتابعة باستخدام Apple (غير مفعّل مؤقتاً)',
+                              style: TextStyle(fontSize: 13.5),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        const Text(
+                          'تسجيل الدخول عبر Apple معطّل مؤقتاً لحين الاشتراك في حساب مطور Apple.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: JomlaColors.textMuted,
                           ),
                         ),
                       ],

@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+import '../../widgets/jomla_toast.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
@@ -15,6 +16,8 @@ import '../../state/app_state.dart';
 import '../../widgets/animated_containers.dart';
 import '../auth/auth_screen.dart';
 import '../documents/packing_slip_preview_screen.dart';
+import '../subscriptions/subscriptions_screen.dart';
+import '../wallet/wallet_screen.dart';
 import '../wholesaler/wholesaler_profile_screen.dart';
 
 class WholesalerDashboardScreen extends StatefulWidget {
@@ -73,22 +76,11 @@ class _WholesalerDashboardScreenState extends State<WholesalerDashboardScreen>
       );
       if (!mounted) return;
       if (savedPath != null || bytes.isNotEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-                'تم تجهيز قالب الإكسل (jomla_products_template.xlsx). عبّئ منتجاتك ثم اضغط "استيراد من إكسل".'),
-            backgroundColor: JomlaColors.success,
-          ),
-        );
+        JomlaToast.show(context, 'تم تجهيز قالب الإكسل (jomla_products_template.xlsx). عبّئ منتجاتك ثم اضغط "استيراد من إكسل".', type: JomlaToastType.success);
       }
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('تعذر حفظ قالب الإكسل: $e'),
-          backgroundColor: JomlaColors.danger,
-        ),
-      );
+      JomlaToast.show(context, 'تعذر حفظ قالب الإكسل: $e', type: JomlaToastType.error);
     }
   }
 
@@ -108,12 +100,7 @@ class _WholesalerDashboardScreenState extends State<WholesalerDashboardScreen>
     final bytes = file.bytes;
     if (bytes == null) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('تعذر قراءة محتوى الملف المختار.'),
-          backgroundColor: JomlaColors.danger,
-        ),
-      );
+      JomlaToast.show(context, 'تعذر قراءة محتوى الملف المختار.', type: JomlaToastType.error);
       return;
     }
 
@@ -243,21 +230,10 @@ class _WholesalerDashboardScreenState extends State<WholesalerDashboardScreen>
                       .read<AppState>()
                       .bulkImportProducts(parsed.validProducts);
                   if (!mounted) return;
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(
-                          'تم نشر $count منتج من الإكسل على بروفايلك بنجاح!'),
-                      backgroundColor: JomlaColors.success,
-                    ),
-                  );
+                  JomlaToast.show(context, 'تم نشر $count منتج من الإكسل على بروفايلك بنجاح!', type: JomlaToastType.success);
                 } catch (e) {
                   if (!mounted) return;
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text('فشل رفع المنتجات: $e'),
-                      backgroundColor: JomlaColors.danger,
-                    ),
-                  );
+                  JomlaToast.show(context, 'فشل رفع المنتجات: $e', type: JomlaToastType.error);
                 }
               },
               icon: const Icon(Icons.cloud_upload_rounded, size: 18),
@@ -407,6 +383,38 @@ class _WholesalerDashboardScreenState extends State<WholesalerDashboardScreen>
                         spacing: 8,
                         runSpacing: 8,
                         children: [
+                          ElevatedButton.icon(
+                            onPressed: () {
+                              Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => const WalletScreen(),
+                                ),
+                              );
+                            },
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: JomlaColors.navyDark,
+                              foregroundColor: Colors.white,
+                            ),
+                            icon: const Icon(
+                              Icons.account_balance_wallet_rounded,
+                              size: 18,
+                            ),
+                            label: const Text('المحفظة وسحب الأرباح'),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: () {
+                              Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => const SubscriptionsScreen(),
+                                ),
+                              );
+                            },
+                            icon: const Icon(
+                              Icons.workspace_premium_rounded,
+                              size: 18,
+                            ),
+                            label: const Text('الاشتراكات'),
+                          ),
                           ElevatedButton.icon(
                             onPressed: _openAddProductDialog,
                             icon: const Icon(Icons.add_box_rounded, size: 18),
@@ -678,13 +686,7 @@ class _InlineEditableProductRowState extends State<_InlineEditableProductRow> {
         );
     if (!mounted) return;
     setState(() => _saving = false);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-            'تم تحديث "${widget.product.title}" — السعر: ${JodFormatter.format(price)} | المخزون: $stock'),
-        backgroundColor: JomlaColors.success,
-      ),
-    );
+    JomlaToast.show(context, 'تم تحديث "${widget.product.title}" — السعر: ${JodFormatter.format(price)} | المخزون: $stock', type: JomlaToastType.success);
   }
 
   @override
@@ -916,27 +918,86 @@ class _WholesalerSubOrderCard extends StatelessWidget {
               ],
             ),
           ),
+          if (subOrder.status == 'cancelled' &&
+              subOrder.cancellationReason != null) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: JomlaColors.dangerSoft,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text(
+                'سبب الإلغاء: ${subOrder.cancellationReason}',
+                style: const TextStyle(
+                  color: JomlaColors.danger,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 12.5,
+                ),
+              ),
+            ),
+          ],
+          if (subOrder.replacementProductTitle != null) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: JomlaColors.warningSoft,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text(
+                'المنتج البديل المقترح: ${subOrder.replacementProductTitle} '
+                '(${subOrder.replacementStatus == "accepted" ? "قبله الزبون ✓" : subOrder.replacementStatus == "rejected" ? "رفضه الزبون" : "بانتظار رد الزبون"})',
+                style: const TextStyle(
+                  color: JomlaColors.navyDark,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 12.5,
+                ),
+              ),
+            ),
+          ],
           const SizedBox(height: 12),
           Wrap(
             spacing: 8,
             runSpacing: 8,
             children: [
-              _WorkflowChip(
-                label: 'طلب جديد',
-                active: subOrder.status == 'new',
-                onTap: () => state.updateSubOrderStatus(subOrder.id, 'new'),
-              ),
-              _WorkflowChip(
-                label: 'تم التجهيز',
-                active: subOrder.status == 'packed',
-                onTap: () => state.updateSubOrderStatus(subOrder.id, 'packed'),
-              ),
-              _WorkflowChip(
-                label: 'سُلم لشركة الشحن',
-                active: subOrder.status == 'handed_to_shipping',
-                onTap: () => state.updateSubOrderStatus(
-                    subOrder.id, 'handed_to_shipping'),
-              ),
+              if (subOrder.status != 'cancelled') ...[
+                _WorkflowChip(
+                  label: 'طلب جديد',
+                  active: subOrder.status == 'new',
+                  onTap: () => state.updateSubOrderStatus(subOrder.id, 'new'),
+                ),
+                _WorkflowChip(
+                  label: 'تم التجهيز',
+                  active: subOrder.status == 'packed',
+                  onTap: () => state.updateSubOrderStatus(subOrder.id, 'packed'),
+                ),
+                _WorkflowChip(
+                  label: 'سُلم لشركة الشحن',
+                  active: subOrder.status == 'handed_to_shipping',
+                  onTap: () => state.updateSubOrderStatus(
+                      subOrder.id, 'handed_to_shipping'),
+                ),
+              ],
+              if (subOrder.status != 'cancelled' &&
+                  subOrder.status != 'handed_to_shipping') ...[
+                OutlinedButton.icon(
+                  onPressed: () => _openOfferReplacementDialog(context, state),
+                  icon: const Icon(Icons.swap_horiz_rounded, size: 17),
+                  label: const Text('عرض منتج بديل'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () => _openCancelSubOrderDialog(context, state),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: JomlaColors.danger,
+                    side: BorderSide(
+                      color: JomlaColors.danger.withValues(alpha: 0.5),
+                    ),
+                  ),
+                  icon: const Icon(Icons.cancel_outlined, size: 17),
+                  label: const Text('إلغاء الطلب'),
+                ),
+              ],
               OutlinedButton.icon(
                 onPressed: () {
                   Navigator.of(context).push(
@@ -950,17 +1011,25 @@ class _WholesalerSubOrderCard extends StatelessWidget {
                 label: const Text('بوليصة التجهيز (للمستودع)'),
               ),
               ElevatedButton.icon(
-                onPressed: () {
-                  WhatsAppHelper.sendSubOrderStatusNotification(
-                    phone: subOrder.retailerPhone.isNotEmpty
-                        ? subOrder.retailerPhone
-                        : SupabaseConfig.operationsWhatsapp,
+                onPressed: () async {
+                  if (subOrder.retailerPhone.trim().isEmpty) {
+                    JomlaToast.show(context, 'رقم هاتف الزبون غير مسجّل على هذا الطلب. تأكد من تشغيل تحديث قاعدة البيانات supabase_production_setup.sql.', type: JomlaToastType.warning);
+                    return;
+                  }
+                  final opened =
+                      await WhatsAppHelper.sendSubOrderStatusNotification(
+                    phone: subOrder.retailerPhone,
                     subOrderId: subOrder.id,
                     wholesalerName: subOrder.wholesalerName,
                     statusLabel: subOrder.statusLabelAr,
                     deliveryMethod: subOrder.deliveryMethod,
                     city: subOrder.shippingCity,
+                    retailerName: subOrder.retailerName,
+                    parentOrderNumber: subOrder.parentOrderNumber,
                   );
+                  if (!opened && context.mounted) {
+                    JomlaToast.show(context, 'رقم هاتف الزبون غير صالح لفتح واتساب.', type: JomlaToastType.error);
+                  }
                 },
                 style: ElevatedButton.styleFrom(
                   backgroundColor: JomlaColors.whatsapp,
@@ -969,13 +1038,159 @@ class _WholesalerSubOrderCard extends StatelessWidget {
                       const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                 ),
                 icon: const Icon(Icons.chat_rounded, size: 17),
-                label: const Text('إشعار التجهيز / الشحن'),
+                label: const Text('إشعار الزبون بالتجهيز / الشحن'),
               ),
             ],
           ),
         ],
       ),
     );
+  }
+
+  Future<void> _openCancelSubOrderDialog(
+    BuildContext context,
+    AppState state,
+  ) async {
+    final reasonCtrl = TextEditingController(text: 'نفاد الكمية من المستودع');
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text(
+          'إلغاء الطلب الفرعي',
+          style: TextStyle(fontWeight: FontWeight.w800),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text(
+              'سيتم إلغاء هذا الطلب الفرعي وإرجاع الكميات لمخزونك تلقائياً. اكتب السبب للزبون:',
+              style: TextStyle(fontSize: 13),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: reasonCtrl,
+              decoration: const InputDecoration(
+                labelText: 'سبب الإلغاء',
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('تراجع'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: JomlaColors.danger,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('تأكيد الإلغاء'),
+          ),
+        ],
+      ),
+    );
+    final reason = reasonCtrl.text.trim();
+    reasonCtrl.dispose();
+    if (confirmed != true || !context.mounted) return;
+
+    final err = await state.wholesalerCancelSubOrder(
+      subOrderId: subOrder.id,
+      reason: reason.isEmpty ? 'إلغاء من المستودع' : reason,
+    );
+    if (!context.mounted) return;
+    JomlaToast.show(context, err ?? 'تم إلغاء الطلب الفرعي وإرجاع المخزون ✓', type: err == null ? JomlaToastType.success : JomlaToastType.error);
+  }
+
+  Future<void> _openOfferReplacementDialog(
+    BuildContext context,
+    AppState state,
+  ) async {
+    final products = state.myWholesalerProducts
+        .where((p) => p.stockQuantity > 0)
+        .toList();
+    if (products.isEmpty) {
+      JomlaToast.show(context, 'لا توجد منتجات متوفرة بالمخزون لعرضها كبديل.', type: JomlaToastType.warning);
+      return;
+    }
+
+    String selectedProductId = products.first.id;
+    final noteCtrl = TextEditingController(
+      text: 'الصنف الأصلي نفد، نعرض لك هذا البديل المتوفر بنفس الجودة.',
+    );
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) => AlertDialog(
+          title: const Text(
+            'عرض منتج بديل للزبون',
+            style: TextStyle(fontWeight: FontWeight.w800),
+          ),
+          content: SizedBox(
+            width: 440,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                DropdownButtonFormField<String>(
+                  initialValue: selectedProductId,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'اختر المنتج البديل من مستودعك',
+                  ),
+                  items: products
+                      .map((p) => DropdownMenuItem(
+                            value: p.id,
+                            child: Text(
+                              '${p.title} — ${JodFormatter.format(p.pricePerUnit)}',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ))
+                      .toList(),
+                  onChanged: (v) {
+                    if (v != null) setDlgState(() => selectedProductId = v);
+                  },
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: noteCtrl,
+                  maxLines: 2,
+                  decoration: const InputDecoration(
+                    labelText: 'ملاحظة للزبون حول البديل',
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('إلغاء'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('إرسال عرض البديل للزبون'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    final note = noteCtrl.text.trim();
+    noteCtrl.dispose();
+    if (confirmed != true || !context.mounted) return;
+
+    final err = await state.wholesalerOfferReplacement(
+      subOrderId: subOrder.id,
+      replacementProductId: selectedProductId,
+      note: note,
+    );
+    if (!context.mounted) return;
+    JomlaToast.show(context, err ??
+              'تم إرسال عرض المنتج البديل للزبون! سيظهر له في صفحة طلباته للموافقة أو الرفض ✓', type: err == null ? JomlaToastType.success : JomlaToastType.error);
   }
 }
 
@@ -1091,17 +1306,10 @@ class _EditWholesalerProfileSheetState
         );
     if (!mounted) return;
     if (err != null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(err), backgroundColor: JomlaColors.danger),
-      );
+      JomlaToast.show(context, err, type: JomlaToastType.error);
     } else {
       Navigator.pop(context);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('تم تحديث بيانات بروفايل المستودع بنجاح!'),
-          backgroundColor: JomlaColors.success,
-        ),
-      );
+      JomlaToast.show(context, 'تم تحديث بيانات بروفايل المستودع بنجاح!', type: JomlaToastType.success);
     }
   }
 
@@ -1315,18 +1523,11 @@ class _AddProductSheetState extends State<_AddProductSheet> {
         );
     if (!mounted) return;
     if (err != null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(err), backgroundColor: JomlaColors.danger),
-      );
+      JomlaToast.show(context, err, type: JomlaToastType.error);
       return;
     }
     Navigator.pop(context);
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('تم إضافة المنتج الجديد إلى بروفايلك بنجاح!'),
-        backgroundColor: JomlaColors.success,
-      ),
-    );
+    JomlaToast.show(context, 'تم إضافة المنتج الجديد إلى بروفايلك بنجاح!', type: JomlaToastType.success);
   }
 
   @override

@@ -360,7 +360,7 @@ class _SplashScreenState extends State<SplashScreen>
                             ),
                             const SizedBox(height: 8),
                             Text(
-                              'منصة الجملة الأردنية B2B',
+                              'منصة الجملة الأردنية',
                               style: TextStyle(
                                 color: JomlaColors.textSecondary,
                                 fontSize: 13,

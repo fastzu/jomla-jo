@@ -13,12 +13,13 @@ class SupabaseConfig {
       bool.fromEnvironment('ENABLE_APPLE_PAY', defaultValue: false);
   static const bool enableGooglePay =
       bool.fromEnvironment('ENABLE_GOOGLE_PAY', defaultValue: false);
+  static const bool enableAppleSignIn =
+      bool.fromEnvironment('ENABLE_APPLE_SIGN_IN', defaultValue: false);
 
   static bool get isConfigured => url.isNotEmpty && anonKey.isNotEmpty;
 
   static const String cliqAlias = 'JOMLAJO';
   static const String cliqBankName = 'بنك الاتحاد — جُملة للتجارة الإلكترونية';
-  static const String operationsWhatsapp = '0790001234';
   static const String supportEmail = 'support@jomla.jo';
   static const double platformCommissionRate = 0.05;
   static const double codMaxOrderAmount = 500.000;
@@ -41,11 +42,26 @@ class SupabaseConfig {
   static const List<String> packagingUnitTypes = [
     'كرتونة 24 حبة',
     'كرتونة 12 حبة',
-    'درزن 12 حبة',
-    'نصف درزن 6 حبات',
+    'دزينة 12 حبة',
+    'نصف دزينة 6 حبات',
     'طقم',
     'قطعة',
     'شوال / بالة',
+  ];
+
+  static const List<String> jordanBanks = [
+    'البنك العربي (Arab Bank)',
+    'بنك الاتحاد (Bank al Etihad)',
+    'بنك الإسكان (Housing Bank)',
+    'البنك الإسلامي الأردني (Jordan Islamic Bank)',
+    'بنك القاهرة عمّان (Cairo Amman Bank)',
+    'بنك الأردن (Bank of Jordan)',
+    'بنك صفوة الإسلامي (Safwa Islamic Bank)',
+    'كابيتال بنك (Capital Bank)',
+    'البنك الأردني الكويتي (Jordan Kuwait Bank)',
+    'البنك الأهلي الأردني (Jordan Ahli Bank)',
+    'بنك الاستثمار العربي الأردني (AJIB)',
+    'تحويل فوري كليك (CliQ)',
   ];
 
   /// Calculates consolidated shipping fee in JOD based on governorate & total packs.

@@ -1,0 +1,56 @@
+name: DevSecOps Security Gate
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  security-gate:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Secret & Credential Leak Scan
+        run: |
+          echo "Scanning source files for leaked JWTs, service_role keys, private keys, or committed .env files..."
+          if [ -f ".env.json" ] || [ -f ".env" ]; then
+            echo "ERROR: .env file must never be committed!"
+            exit 1
+          fi
+          if grep -rnE --exclude="security-gate.yml" "eyJhbGciOi|service_role|BEGIN (RSA|EC|PRIVATE) KEY" lib/ android/ ios/ web/ .github/; then
+            echo "ERROR: Potential secret detected in source code!"
+            exit 1
+          fi
+          echo "Secret scan passed."
+
+      - name: Mobile Manifest Hardening Check (Android & iOS)
+        run: |
+          grep -q 'android:allowBackup="false"' android/app/src/main/AndroidManifest.xml
+          grep -q 'android:usesCleartextTraffic="false"' android/app/src/main/AndroidManifest.xml
+          test -f ios/Runner/PrivacyInfo.xcprivacy
+          echo "Mobile manifest security checks passed."
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Static Analysis (SAST - Fatal Infos)
+        run: flutter analyze --fatal-infos
+
+      - name: Security & Business Logic Regression Tests
+        run: flutter test

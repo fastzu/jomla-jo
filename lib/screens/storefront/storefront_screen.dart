@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import '../../widgets/jomla_toast.dart';
 import 'package:provider/provider.dart';
 import '../../core/config/supabase_config.dart';
 import '../../core/theme/app_theme.dart';
@@ -10,6 +11,7 @@ import '../../widgets/animated_containers.dart';
 import '../../widgets/price_gate_badge.dart';
 import '../../widgets/product_card.dart';
 import '../auth/auth_screen.dart';
+import '../auth/license_verification_screen.dart';
 import '../product/product_detail_screen.dart';
 import '../wholesaler/wholesaler_profile_screen.dart';
 
@@ -24,11 +26,22 @@ class StorefrontScreen extends StatefulWidget {
 
 class _StorefrontScreenState extends State<StorefrontScreen> {
   final _searchCtrl = TextEditingController();
+  final _scrollCtrl = ScrollController();
 
   @override
   void dispose() {
     _searchCtrl.dispose();
+    _scrollCtrl.dispose();
     super.dispose();
+  }
+
+  void _scrollToCatalog() {
+    if (!_scrollCtrl.hasClients) return;
+    _scrollCtrl.animateTo(
+      520,
+      duration: const Duration(milliseconds: 450),
+      curve: Curves.easeOutCubic,
+    );
   }
 
   IconData _categoryIcon(String slug) {
@@ -51,6 +64,15 @@ class _StorefrontScreenState extends State<StorefrontScreen> {
   }
 
   void _openAuth({bool register = false}) {
+    final state = context.read<AppState>();
+    if (state.isLoggedIn && !state.canViewPrices) {
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => const LicenseVerificationScreen(),
+        ),
+      );
+      return;
+    }
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => AuthScreen(initialRegister: register),
@@ -72,18 +94,7 @@ class _StorefrontScreenState extends State<StorefrontScreen> {
   void _addToCartWithToast(ProductModel product) {
     final state = context.read<AppState>();
     state.addToCart(product);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-            'تمت إضافة ${product.moq} × ${product.unitType} من "${product.title}" إلى السلة'),
-        backgroundColor: JomlaColors.navyDark,
-        action: SnackBarAction(
-          label: 'عرض السلة',
-          textColor: JomlaColors.lightSky,
-          onPressed: widget.onOpenCart,
-        ),
-      ),
-    );
+    JomlaToast.show(context, 'تمت إضافة ${product.moq} × ${product.unitType} من "${product.title}" إلى السلة', type: JomlaToastType.info, actionLabel: 'عرض السلة', onAction: widget.onOpenCart);
   }
 
   @override
@@ -96,6 +107,7 @@ class _StorefrontScreenState extends State<StorefrontScreen> {
     return RefreshIndicator(
       onRefresh: () => state.initialize(),
       child: CustomScrollView(
+        controller: _scrollCtrl,
         slivers: [
           // Sticky Search + Governorate bar
           SliverToBoxAdapter(
@@ -112,7 +124,7 @@ class _StorefrontScreenState extends State<StorefrontScreen> {
                         onChanged: state.setSearchQuery,
                         decoration: InputDecoration(
                           hintText:
-                              'ابحث عن منتج، كرتونة، درزن، أو اسم مستودع في عمّان...',
+                              'ابحث عن منتج، كرتونة، دزينة، أو اسم مستودع في عمّان...',
                           prefixIcon: const Icon(Icons.search_rounded,
                               color: JomlaColors.oceanBlue),
                           suffixIcon: state.searchQuery.isNotEmpty
@@ -257,7 +269,7 @@ class _StorefrontScreenState extends State<StorefrontScreen> {
                               borderRadius: BorderRadius.circular(999),
                             ),
                             child: const Text(
-                              '🇯🇴 سوق الجملة الأول في الأردن — B2B',
+                              '🇯🇴 سوق الجملة الأول في الأردن',
                               style: TextStyle(
                                 color: JomlaColors.iceBlue,
                                 fontSize: 12,
@@ -266,11 +278,11 @@ class _StorefrontScreenState extends State<StorefrontScreen> {
                             ),
                           ),
                           const SizedBox(height: 12),
-                          const Text(
+                          Text(
                             'اطلب بضاعة محلك من أكبر مستودعات الجملة في عمّان بضغطة زر',
                             style: TextStyle(
                               color: Colors.white,
-                              fontSize: 22,
+                              fontSize: wide ? 23 : 18.5,
                               fontWeight: FontWeight.w800,
                               height: 1.35,
                             ),
@@ -290,8 +302,14 @@ class _StorefrontScreenState extends State<StorefrontScreen> {
                             runSpacing: 10,
                             children: [
                               ElevatedButton.icon(
-                                onPressed: () =>
-                                    _openAuth(register: !state.isLoggedIn),
+                                onPressed: () {
+                                  if (state.canViewPrices) {
+                                    state.clearFilters();
+                                    _scrollToCatalog();
+                                  } else {
+                                    _openAuth(register: !state.isLoggedIn);
+                                  }
+                                },
                                 style: ElevatedButton.styleFrom(
                                   backgroundColor: Colors.white,
                                   foregroundColor: JomlaColors.navyDark,
@@ -306,6 +324,7 @@ class _StorefrontScreenState extends State<StorefrontScreen> {
                               OutlinedButton.icon(
                                 onPressed: () {
                                   state.clearFilters();
+                                  _scrollToCatalog();
                                 },
                                 style: OutlinedButton.styleFrom(
                                   foregroundColor: Colors.white,
@@ -618,16 +637,16 @@ class _StorefrontScreenState extends State<StorefrontScreen> {
                     crossAxisCount = 4;
                   } else if (width >= 820) {
                     crossAxisCount = 3;
-                  } else if (width >= 520) {
+                  } else if (width >= 390) {
                     crossAxisCount = 2;
                   }
 
                   return SliverGrid(
                     gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                       crossAxisCount: crossAxisCount,
-                      mainAxisSpacing: 14,
-                      crossAxisSpacing: 14,
-                      mainAxisExtent: 350,
+                      mainAxisSpacing: 12,
+                      crossAxisSpacing: 12,
+                      mainAxisExtent: width < 480 ? 335 : 350,
                     ),
                     delegate: SliverChildBuilderDelegate(
                       (context, index) {

@@ -1,21 +1,35 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import '../core/config/supabase_config.dart';
 import '../core/utils/jod_formatter.dart';
+import '../core/utils/security_validator.dart';
+import '../models/app_settings.dart';
 import '../models/cart_item.dart';
 import '../models/category.dart';
+import '../models/discount_coupon.dart';
+import '../models/notification_model.dart';
 import '../models/order.dart';
 import '../models/product.dart';
 import '../models/profile.dart';
+import '../models/subscription.dart';
+import '../models/wallet.dart';
+import '../services/notification_service.dart';
 import '../services/supabase_service.dart';
 
 class AppState extends ChangeNotifier {
   static const String _cartStorageKey = 'jomla_jo_cart_v2';
 
   final SupabaseService _supabase = SupabaseService();
+  StreamSubscription<AuthState>? _authSub;
+  RealtimeChannel? _notifChannel;
+  String? _subscribedNotifUserId;
+  void Function(AppNotificationModel notification)? onIncomingNotification;
 
   bool _isLoading = false;
+  bool _hasInitialized = false;
   String? _statusMessage;
 
   // Authenticated User Profile
@@ -27,6 +41,12 @@ class AppState extends ChangeNotifier {
   List<ProductModel> _products = [];
   List<MasterOrderModel> _orders = [];
   List<SubOrderModel> _wholesalerSubOrders = [];
+  List<PayoutRequestModel> _payoutRequests = [];
+  List<CommissionPaymentModel> _commissionPayments = [];
+  List<UserSubscriptionModel> _subscriptions = [];
+  List<AppNotificationModel> _notifications = [];
+  List<DiscountCouponModel> _discountCoupons = [];
+  AppSettingsModel _appSettings = const AppSettingsModel();
 
   // Storefront filters
   String _selectedGovernorate = 'عمّان';
@@ -39,6 +59,7 @@ class AppState extends ChangeNotifier {
 
   // Getters
   bool get isLoading => _isLoading;
+  bool get isInitializing => !_hasInitialized;
   String? get statusMessage => _statusMessage;
   UserProfile? get currentProfile => _currentProfile;
 
@@ -46,9 +67,13 @@ class AppState extends ChangeNotifier {
   bool get canViewPrices =>
       _currentProfile != null && _currentProfile!.isVerified;
 
-  bool get isLoggedIn => _currentProfile != null;
+  bool get isLoggedIn =>
+      _currentProfile != null ||
+      (SupabaseConfig.isConfigured && _supabase.currentAuthUser != null);
+  String? get currentAuthEmail =>
+      SupabaseConfig.isConfigured ? _supabase.currentAuthUser?.email : null;
   bool get isPendingVerification =>
-      _currentProfile != null && !_currentProfile!.isVerified;
+      isLoggedIn && (_currentProfile == null || !_currentProfile!.isVerified);
   bool get isWholesaler => _currentProfile?.isWholesaler == true;
   bool get isAdmin => _currentProfile?.isAdmin == true;
 
@@ -61,6 +86,52 @@ class AppState extends ChangeNotifier {
   List<ProductModel> get allProducts => List.unmodifiable(_products);
   List<UserProfile> get allProfiles => List.unmodifiable(_profiles);
   List<MasterOrderModel> get orders => List.unmodifiable(_orders);
+  List<PayoutRequestModel> get payoutRequests =>
+      List.unmodifiable(_payoutRequests);
+  List<CommissionPaymentModel> get commissionPayments =>
+      List.unmodifiable(_commissionPayments);
+
+  List<PayoutRequestModel> get pendingPayoutRequests => _payoutRequests
+      .where((p) => p.status == 'pending' || p.status == 'processing')
+      .toList();
+
+  List<CommissionPaymentModel> get pendingCommissionPayments =>
+      _commissionPayments.where((c) => c.status == 'pending').toList();
+
+  List<UserSubscriptionModel> get subscriptions =>
+      List.unmodifiable(_subscriptions);
+
+  List<UserSubscriptionModel> get pendingSubscriptions =>
+      _subscriptions.where((s) => s.status == 'pending').toList();
+
+  List<AppNotificationModel> get notifications =>
+      List.unmodifiable(_notifications);
+
+  int get unreadNotificationsCount =>
+      _notifications.where((n) => !n.isRead).length;
+
+  List<DiscountCouponModel> get discountCoupons =>
+      List.unmodifiable(_discountCoupons);
+
+  AppSettingsModel get appSettings => _appSettings;
+
+  WalletSummary get myWalletSummary {
+    final uid = _currentProfile?.id;
+    final mySubs = isAdmin
+        ? _orders.expand((o) => o.subOrders).toList()
+        : _wholesalerSubOrders;
+    final myPayouts = isAdmin
+        ? _payoutRequests
+        : _payoutRequests.where((p) => p.wholesalerId == uid).toList();
+    final myComms = isAdmin
+        ? _commissionPayments
+        : _commissionPayments.where((c) => c.wholesalerId == uid).toList();
+    return WalletSummary.compute(
+      subOrders: mySubs,
+      payouts: myPayouts,
+      commissionPayments: myComms,
+    );
+  }
 
   List<UserProfile> get verifiedWholesalers => _profiles
       .where((p) => p.role == 'wholesaler' && p.isVerified)
@@ -171,11 +242,30 @@ class AppState extends ChangeNotifier {
       _statusMessage =
           'لم يتم تمرير متغيرات البيئة SUPABASE_URL و SUPABASE_ANON_KEY عند التشغيل.';
       _isLoading = false;
+      _hasInitialized = true;
       notifyListeners();
       return;
     }
 
     try {
+      _authSub ??= _supabase.onAuthStateChange.listen((data) async {
+        if (data.event == AuthChangeEvent.signedIn ||
+            data.event == AuthChangeEvent.tokenRefreshed) {
+          await _loadLiveSupabaseData();
+          notifyListeners();
+        } else if (data.event == AuthChangeEvent.signedOut) {
+          _currentProfile = null;
+          _orders = [];
+          _wholesalerSubOrders = [];
+          _payoutRequests = [];
+          _commissionPayments = [];
+          _subscriptions = [];
+          _notifications = [];
+          _discountCoupons = [];
+          await _stopNotificationsSubscription();
+          notifyListeners();
+        }
+      });
       await _loadLiveSupabaseData();
       final prefs = await SharedPreferences.getInstance();
       await _restoreCartFromPrefs(prefs);
@@ -184,37 +274,205 @@ class AppState extends ChangeNotifier {
       _statusMessage = 'تعذر تحميل البيانات من الخادم. تأكد من الاتصال بالإنترنت.';
     } finally {
       _isLoading = false;
+      _hasInitialized = true;
       notifyListeners();
     }
   }
 
   Future<void> _loadLiveSupabaseData() async {
-    final fetchedCats = await _supabase.fetchCategories();
-    final fetchedProds = await _supabase.fetchProducts();
-    final fetchedWholesalers = await _supabase.fetchVerifiedWholesalers();
+    try {
+      _appSettings = await _supabase.fetchAppSettings();
+    } catch (e) {
+      if (kDebugMode) debugPrint('fetchAppSettings error: $e');
+    }
 
-    _categories = fetchedCats;
-    _products = fetchedProds;
-    _profiles = fetchedWholesalers;
+    try {
+      _categories = await _supabase.fetchCategories();
+    } catch (e) {
+      if (kDebugMode) debugPrint('fetchCategories error: $e');
+    }
+
+    try {
+      _products = await _supabase.fetchProducts();
+    } catch (e) {
+      if (kDebugMode) debugPrint('fetchProducts error: $e');
+    }
+
+    try {
+      _profiles = await _supabase.fetchVerifiedWholesalers();
+    } catch (e) {
+      if (kDebugMode) debugPrint('fetchVerifiedWholesalers error: $e');
+    }
 
     final authUser = _supabase.currentAuthUser;
     if (authUser != null) {
-      _currentProfile = await _supabase.fetchProfile(authUser.id);
+      try {
+        _currentProfile = await _supabase.fetchProfile(authUser.id);
+        // Auto-recover if user exists in auth.users without a public.profiles row
+        if (_currentProfile == null) {
+          final meta = authUser.userMetadata ?? const <String, dynamic>{};
+          final fallbackRole =
+              meta['role'] == 'wholesaler' ? 'wholesaler' : 'retailer';
+          final recovered = UserProfile(
+            id: authUser.id,
+            fullName: (meta['full_name']?.toString().trim().isNotEmpty == true)
+                ? meta['full_name'].toString()
+                : (authUser.email?.split('@').first ?? 'مستخدم'),
+            phone: (meta['phone']?.toString().trim().isNotEmpty == true)
+                ? meta['phone'].toString()
+                : '0790000000',
+            role: fallbackRole,
+            businessName:
+                (meta['business_name']?.toString().trim().isNotEmpty == true)
+                    ? meta['business_name'].toString()
+                    : 'حساب تجاري',
+            city: (meta['city']?.toString().trim().isNotEmpty == true)
+                ? meta['city'].toString()
+                : 'عمّان',
+            addressDetails: meta['address_details']?.toString(),
+            isVerified: false,
+            createdAt: DateTime.now(),
+          );
+          _currentProfile = await _supabase.createProfile(recovered);
+        }
+      } catch (e) {
+        if (kDebugMode) debugPrint('fetchProfile/recover error: $e');
+      }
+
       if (_currentProfile?.isAdmin == true) {
-        _profiles = await _supabase.fetchAllProfiles();
-        _orders = await _supabase.fetchOrders();
+        try {
+          _profiles = await _supabase.fetchAllProfiles();
+        } catch (e) {
+          if (kDebugMode) debugPrint('fetchAllProfiles error: $e');
+        }
+        try {
+          _orders = await _supabase.fetchOrders();
+        } catch (e) {
+          if (kDebugMode) debugPrint('fetchOrders (admin) error: $e');
+        }
+        try {
+          _payoutRequests = await _supabase.fetchPayoutRequests();
+        } catch (e) {
+          if (kDebugMode) debugPrint('fetchPayoutRequests (admin) error: $e');
+        }
+        try {
+          _commissionPayments = await _supabase.fetchCommissionPayments();
+        } catch (e) {
+          if (kDebugMode) {
+            debugPrint('fetchCommissionPayments (admin) error: $e');
+          }
+        }
+        try {
+          _subscriptions = await _supabase.fetchSubscriptions();
+        } catch (e) {
+          if (kDebugMode) debugPrint('fetchSubscriptions (admin) error: $e');
+        }
+        try {
+          _discountCoupons = await _supabase.fetchDiscountCoupons();
+        } catch (e) {
+          if (kDebugMode) debugPrint('fetchDiscountCoupons (admin) error: $e');
+        }
       } else if (_currentProfile?.isWholesaler == true) {
-        _wholesalerSubOrders =
-            await _supabase.fetchWholesalerSubOrders(_currentProfile!.id);
-        _orders = await _supabase.fetchOrders();
+        try {
+          _wholesalerSubOrders =
+              await _supabase.fetchWholesalerSubOrders(_currentProfile!.id);
+        } catch (e) {
+          if (kDebugMode) debugPrint('fetchWholesalerSubOrders error: $e');
+        }
+        try {
+          _orders = await _supabase.fetchOrders();
+        } catch (e) {
+          if (kDebugMode) debugPrint('fetchOrders (wholesaler) error: $e');
+        }
+        try {
+          _payoutRequests = await _supabase.fetchPayoutRequests(
+            wholesalerId: _currentProfile!.id,
+          );
+        } catch (e) {
+          if (kDebugMode) debugPrint('fetchPayoutRequests error: $e');
+        }
+        try {
+          _commissionPayments = await _supabase.fetchCommissionPayments(
+            wholesalerId: _currentProfile!.id,
+          );
+        } catch (e) {
+          if (kDebugMode) debugPrint('fetchCommissionPayments error: $e');
+        }
+        try {
+          _subscriptions = await _supabase.fetchSubscriptions(
+            userId: _currentProfile!.id,
+          );
+        } catch (e) {
+          if (kDebugMode) debugPrint('fetchSubscriptions error: $e');
+        }
       } else if (_currentProfile != null) {
-        _orders = await _supabase.fetchOrders();
+        try {
+          _orders = await _supabase.fetchOrders();
+        } catch (e) {
+          if (kDebugMode) debugPrint('fetchOrders (retailer) error: $e');
+        }
+        try {
+          _subscriptions = await _supabase.fetchSubscriptions(
+            userId: _currentProfile!.id,
+          );
+        } catch (e) {
+          if (kDebugMode) debugPrint('fetchSubscriptions (retailer) error: $e');
+        }
         _wholesalerSubOrders = [];
+        _payoutRequests = [];
+        _commissionPayments = [];
+      }
+      if (_currentProfile != null) {
+        try {
+          _notifications =
+              await _supabase.fetchNotifications(_currentProfile!.id);
+        } catch (e) {
+          if (kDebugMode) debugPrint('fetchNotifications error: $e');
+        }
+        await _ensureNotificationsSubscription(_currentProfile!.id);
       }
     } else {
       _currentProfile = null;
       _orders = [];
       _wholesalerSubOrders = [];
+      _payoutRequests = [];
+      _commissionPayments = [];
+      _subscriptions = [];
+      _notifications = [];
+      _discountCoupons = [];
+      await _stopNotificationsSubscription();
+    }
+  }
+
+  Future<void> _ensureNotificationsSubscription(String userId) async {
+    if (_subscribedNotifUserId == userId && _notifChannel != null) return;
+    await _stopNotificationsSubscription();
+    await DeviceNotificationService.initialize();
+    _subscribedNotifUserId = userId;
+    _notifChannel = _supabase.subscribeToUserNotifications(
+      userId: userId,
+      onNewNotification: (notif) {
+        if (!_notifications.any((n) => n.id == notif.id)) {
+          _notifications.insert(0, notif);
+          notifyListeners();
+          // 1) Fire real Phone/OS notification in notification tray
+          DeviceNotificationService.showPhoneNotification(
+            title: notif.title,
+            body: notif.body,
+            payload: notif.couponCode,
+          );
+          // 2) Fire top in-app toast banner
+          onIncomingNotification?.call(notif);
+        }
+      },
+    );
+  }
+
+  Future<void> _stopNotificationsSubscription() async {
+    if (_notifChannel != null) {
+      await _supabase.unsubscribeChannel(_notifChannel!);
+      _notifChannel = null;
+      _subscribedNotifUserId = null;
     }
   }
 
@@ -253,6 +511,9 @@ class AppState extends ChangeNotifier {
     required String email,
     required String password,
   }) async {
+    if (!SupabaseConfig.isConfigured) {
+      return 'التطبيق شغّال بدون ملف الإعدادات (.env.json). شغّل التطبيق بالأمر: flutter run --dart-define-from-file=.env.json';
+    }
     _isLoading = true;
     notifyListeners();
     try {
@@ -260,17 +521,50 @@ class AppState extends ChangeNotifier {
       if (res.user == null) {
         return 'فشل تسجيل الدخول، تأكد من البريد الإلكتروني وكلمة المرور.';
       }
-      await _loadLiveSupabaseData();
-      return null;
     } catch (e) {
-      return 'بيانات الدخول غير صحيحة أو الحساب غير مفعّل.';
-    } finally {
+      if (kDebugMode) debugPrint('signIn auth error: $e');
       _isLoading = false;
       notifyListeners();
+      return SecurityValidator.safeUserError(
+        e,
+        'تعذر تسجيل الدخول. تأكد من البريد الإلكتروني وكلمة المرور.',
+      );
+    }
+
+    try {
+      await _loadLiveSupabaseData();
+    } catch (e) {
+      if (kDebugMode) debugPrint('post-signIn load error: $e');
+    } finally {
+      _isLoading = false;
+      _hasInitialized = true;
+      notifyListeners();
+    }
+    return null;
+  }
+
+  Future<String?> signInWithGoogle() async {
+    if (!SupabaseConfig.isConfigured) {
+      return 'التطبيق شغّال بدون ملف الإعدادات (.env.json).';
+    }
+    try {
+      await _supabase.signInWithGoogle();
+      return null;
+    } catch (e) {
+      if (kDebugMode) debugPrint('Google sign-in error: $e');
+      return 'تعذر بدء تسجيل الدخول عبر Google. تأكد من تفعيل مزود Google في لوحة Supabase Authentication.';
     }
   }
 
-  Future<String?> registerAndOnboard({
+  @override
+  void dispose() {
+    _authSub?.cancel();
+    _stopNotificationsSubscription();
+    super.dispose();
+  }
+
+  Future<({String? error, bool autoVerified, String? infoMessage})>
+      registerAndOnboard({
     required String email,
     required String password,
     required String role,
@@ -283,7 +577,18 @@ class AppState extends ChangeNotifier {
     double minOrderAmount = 0.000,
     Uint8List? licenseBytes,
     String? licenseFileName,
+    String? licenseQrPayload,
+    DateTime? licenseExpiryDate,
+    String? licenseNumber,
   }) async {
+    if (!SupabaseConfig.isConfigured) {
+      return (
+        error:
+            'التطبيق شغّال بدون ملف الإعدادات (.env.json). شغّل التطبيق بالأمر: flutter run --dart-define-from-file=.env.json',
+        autoVerified: false,
+        infoMessage: null,
+      );
+    }
     _isLoading = true;
     notifyListeners();
     try {
@@ -292,8 +597,6 @@ class AppState extends ChangeNotifier {
           ? JodFormatter.round3(minOrderAmount)
           : 0.000;
 
-      // Pass full profile metadata to auth.users so the DB trigger `handle_new_user()`
-      // inserts the row into `public.profiles` even when Email Confirmation is ON!
       final authRes = await _supabase.signUp(
         email: email,
         password: password,
@@ -310,33 +613,24 @@ class AppState extends ChangeNotifier {
       );
       final user = authRes.user;
       if (user == null) {
-        return 'لم يتم إنشاء الحساب. تحقق من صحة البريد الإلكتروني.';
-      }
-
-      // If Email Confirmation is ON in Supabase, session will be null until confirmed.
-      // The DB trigger already inserted the profile row in `public.profiles`!
-      if (authRes.session == null) {
-        return 'EMAIL_CONFIRM_REQUIRED';
-      }
-
-      String? licenseStoragePath;
-      if (licenseBytes != null && licenseFileName != null) {
-        licenseStoragePath = await _supabase.uploadBytes(
-          bucket: 'licenses',
-          fileName: licenseFileName,
-          bytes: licenseBytes,
-          isPublicBucket: false,
+        return (
+          error: 'لم يتم إنشاء الحساب. تحقق من صحة البريد الإلكتروني.',
+          autoVerified: false,
+          infoMessage: null,
         );
       }
 
-      // Ensure profile exists and has license_image_url saved
+      if (authRes.session == null) {
+        return (
+          error: 'EMAIL_CONFIRM_REQUIRED',
+          autoVerified: false,
+          infoMessage: null,
+        );
+      }
+
+      // Ensure profile exists before uploading/verifying license
       final existing = await _supabase.fetchProfile(user.id);
-      if (existing != null) {
-        if (licenseStoragePath != null) {
-          await _supabase.updateLicensePath(user.id, licenseStoragePath);
-        }
-        _currentProfile = await _supabase.fetchProfile(user.id);
-      } else {
+      if (existing == null) {
         final profile = UserProfile(
           id: user.id,
           fullName: fullName,
@@ -345,22 +639,111 @@ class AppState extends ChangeNotifier {
           businessName: businessName,
           city: city,
           addressDetails: addressDetails,
-          licenseImageUrl: licenseStoragePath,
           bio: bio,
           minOrderAmount: safeMinOrder,
           isVerified: false,
           createdAt: DateTime.now(),
         );
-        _currentProfile = await _supabase.createProfile(profile);
+        await _supabase.createProfile(profile);
+      }
+
+      bool verifiedNow = false;
+      String? verifyMessage;
+
+      if (licenseBytes != null && licenseFileName != null) {
+        final licenseStoragePath = await _supabase.uploadBytes(
+          bucket: 'licenses',
+          fileName: licenseFileName,
+          bytes: licenseBytes,
+          isPublicBucket: false,
+        );
+
+        final verifyRes = await _supabase.verifyLicenseAutomatically(
+          licensePath: licenseStoragePath,
+          qrPayload: licenseQrPayload,
+          expiryDate: licenseExpiryDate,
+          licenseNumber: licenseNumber,
+        );
+
+        verifiedNow = verifyRes['verified'] == true;
+        verifyMessage = verifyRes['message']?.toString();
       }
 
       await _loadLiveSupabaseData();
-      return null;
+      return (
+        error: null,
+        autoVerified: verifiedNow,
+        infoMessage: verifyMessage,
+      );
     } catch (e) {
-      debugPrint('Register error: $e');
-      return 'تعذر حفظ بيانات الحساب: $e';
+      if (kDebugMode) debugPrint('Register error: $e');
+      return (
+        error: SecurityValidator.safeUserError(
+          e,
+          'تعذر حفظ بيانات الحساب أو رفع الرخصة. تأكد من تشغيل ملف supabase_production_setup.sql.',
+        ),
+        autoVerified: false,
+        infoMessage: null,
+      );
     } finally {
       _isLoading = false;
+      _hasInitialized = true;
+      notifyListeners();
+    }
+  }
+
+  /// Uploads a license photo & runs automatic QR + expiry verification for an already logged-in user.
+  Future<({String? error, bool autoVerified, String? infoMessage})>
+      uploadAndVerifyLicense({
+    required Uint8List licenseBytes,
+    required String licenseFileName,
+    required String? licenseQrPayload,
+    required DateTime? licenseExpiryDate,
+    String? licenseNumber,
+  }) async {
+    if (_currentProfile == null) {
+      return (
+        error: 'يجب تسجيل الدخول أولاً.',
+        autoVerified: false,
+        infoMessage: null,
+      );
+    }
+    _isLoading = true;
+    notifyListeners();
+    try {
+      final storagePath = await _supabase.uploadBytes(
+        bucket: 'licenses',
+        fileName: licenseFileName,
+        bytes: licenseBytes,
+        isPublicBucket: false,
+      );
+
+      final verifyRes = await _supabase.verifyLicenseAutomatically(
+        licensePath: storagePath,
+        qrPayload: licenseQrPayload,
+        expiryDate: licenseExpiryDate,
+        licenseNumber: licenseNumber,
+      );
+
+      await _loadLiveSupabaseData();
+      return (
+        error: null,
+        autoVerified: verifyRes['verified'] == true,
+        infoMessage: verifyRes['message']?.toString(),
+      );
+    } catch (e) {
+      if (kDebugMode) debugPrint('License upload/verify error: $e');
+      return (
+        error: SecurityValidator.safeUserError(
+          e,
+          'تعذر رفع صورة الرخصة. تأكد من تشغيل ملف supabase_production_setup.sql في SQL Editor.',
+        ),
+        autoVerified: false,
+        infoMessage: null,
+      );
+    } finally {
+      _isLoading = false;
+      _hasInitialized = true;
       notifyListeners();
     }
   }
@@ -407,10 +790,14 @@ class AppState extends ChangeNotifier {
       await _loadLiveSupabaseData();
       return null;
     } catch (e) {
-      debugPrint('Profile update error: $e');
-      return 'تعذر تحديث بيانات البروفايل: $e';
+      if (kDebugMode) debugPrint('Profile update error: $e');
+      return SecurityValidator.safeUserError(
+        e,
+        'تعذر تحديث بيانات البروفايل. يرجى المحاولة لاحقاً.',
+      );
     } finally {
       _isLoading = false;
+      _hasInitialized = true;
       notifyListeners();
     }
   }
@@ -439,6 +826,7 @@ class AppState extends ChangeNotifier {
       return 'تعذر حذف الحساب. تأكد من تشغيل دالة delete_my_account في Supabase SQL Editor.';
     } finally {
       _isLoading = false;
+      _hasInitialized = true;
       notifyListeners();
     }
   }
@@ -546,16 +934,25 @@ class AppState extends ChangeNotifier {
     required String paymentMethod,
     Uint8List? receiptBytes,
     String? receiptFileName,
+    double? shippingLat,
+    double? shippingLng,
+    String? shippingMapsUrl,
   }) async {
-    if (_currentProfile == null || !canProceedToCheckout) return null;
+    if (_isLoading || _currentProfile == null || !canProceedToCheckout) {
+      return null;
+    }
     _isLoading = true;
+    _statusMessage = null;
     notifyListeners();
 
     try {
       String? proofStoragePath;
-      if (paymentMethod == 'cliq' &&
-          receiptBytes != null &&
-          receiptFileName != null) {
+      if (paymentMethod == 'cliq') {
+        if (receiptBytes == null || receiptFileName == null) {
+          _statusMessage =
+              'يرجى رفع صورة إيصال التحويل عبر كليك (CliQ) قبل إرسال الطلب.';
+          return null;
+        }
         proofStoragePath = await _supabase.uploadBytes(
           bucket: 'receipts',
           fileName: receiptFileName,
@@ -573,18 +970,107 @@ class AppState extends ChangeNotifier {
         shippingAddress: address,
         paymentMethod: paymentMethod,
         paymentProofUrl: proofStoragePath,
+        shippingLat: shippingLat,
+        shippingLng: shippingLng,
+        shippingMapsUrl: shippingMapsUrl,
       );
-      _orders.insert(0, created);
-      clearCart();
+
+      // For PayTabs MEPS card orders, do NOT clear the cart or confirm the order
+      // until payment_status is verified as 'paid' by the payment webhook.
+      if (paymentMethod != 'card') {
+        _orders.insert(0, created);
+        clearCart();
+      }
       return created;
     } catch (e) {
-      debugPrint('Order submission error: $e');
-      _statusMessage = 'حدث خطأ أثناء إنشاء الطلب. تحقق من الاتصال وصلاحيات الحساب.';
+      if (kDebugMode) debugPrint('Order submission error: $e');
+      _statusMessage = SecurityValidator.safeUserError(
+        e,
+        'حدث خطأ أثناء إنشاء الطلب. تحقق من الاتصال وصلاحيات الحساب.',
+      );
       return null;
     } finally {
       _isLoading = false;
+      _hasInitialized = true;
       notifyListeners();
     }
+  }
+
+  Future<String?> createMepsPaymentUrl(
+    String referenceId, {
+    String paymentType = 'order',
+  }) async {
+    try {
+      return await _supabase.createMepsPaymentSession(
+        referenceId,
+        paymentType: paymentType,
+      );
+    } catch (e) {
+      final raw = e.toString().replaceFirst('Exception: ', '');
+      if (kDebugMode) debugPrint('MEPS payment session error: $raw');
+
+      if (raw.contains('MEPS_HTTP_401') ||
+          raw.toLowerCase().contains('invalid jwt')) {
+        _statusMessage =
+            'خطأ صلاحية الجلسة (401): أعد تسجيل الدخول، أو أوقف "Verify JWT with legacy secret" في إعدادات create-payment ($raw).';
+      } else if (raw.contains('Requested function was not found') ||
+          raw.contains('NOT_FOUND')) {
+        _statusMessage =
+            'دالة create-payment غير منشورة بعد في Supabase Edge Functions ($raw).';
+      } else if (raw.contains('MEPS_HTTP_404')) {
+        _statusMessage =
+            'دالة create-payment شغالة لكنها لم تجد السجل ($raw) — تأكد من تحديث كود create-payment في Supabase وتشغيل supabase_production_setup.sql.';
+      } else if (raw.contains('Missing Edge Function secret') ||
+          raw.contains('MEPS_PROFILE_ID') ||
+          raw.contains('MEPS_SERVER_KEY')) {
+        _statusMessage = 'خطأ في مفاتيح الدفع: $raw';
+      } else if (raw.contains('PayTabs MEPS')) {
+        _statusMessage =
+            'بوابة PayTabs MEPS رفضت الطلب ($raw) — تحقق من صحة MEPS_PROFILE_ID و MEPS_SERVER_KEY لحساب الأردن.';
+      } else {
+        _statusMessage =
+            'تعذر فتح بوابة الدفع PayTabs MEPS ولم يتم تأكيد العملية ($raw).';
+      }
+      notifyListeners();
+      return null;
+    }
+  }
+
+  Future<MasterOrderModel?> refreshOrderById(String orderId) async {
+    try {
+      final fresh = await _supabase.fetchOrderById(orderId);
+      if (fresh != null) {
+        final idx = _orders.indexWhere((o) => o.id == orderId);
+        if (idx != -1) {
+          _orders[idx] = fresh;
+          notifyListeners();
+        }
+      }
+      return fresh;
+    } catch (e) {
+      if (kDebugMode) debugPrint('refreshOrderById error: $e');
+      return null;
+    }
+  }
+
+  Future<void> cancelUnpaidOrder(String orderId) async {
+    try {
+      await _supabase.cancelUnpaidOrder(orderId);
+      _orders.removeWhere((o) => o.id == orderId);
+      notifyListeners();
+    } catch (e) {
+      if (kDebugMode) debugPrint('cancelUnpaidOrder error: $e');
+    }
+  }
+
+  void markCardOrderPaidAndClearCart(MasterOrderModel paidOrder) {
+    final idx = _orders.indexWhere((o) => o.id == paidOrder.id);
+    if (idx == -1) {
+      _orders.insert(0, paidOrder);
+    } else {
+      _orders[idx] = paidOrder;
+    }
+    clearCart();
   }
 
   // Wholesaler Dashboard Actions
@@ -645,10 +1131,14 @@ class AppState extends ChangeNotifier {
       _products.insert(0, saved);
       return null;
     } catch (e) {
-      debugPrint('Add product error: $e');
-      return 'تعذر إضافة المنتج: $e';
+      if (kDebugMode) debugPrint('Add product error: $e');
+      return SecurityValidator.safeUserError(
+        e,
+        'تعذر إضافة المنتج. تحقق من البيانات وصلاحيات المستودع.',
+      );
     } finally {
       _isLoading = false;
+      _hasInitialized = true;
       notifyListeners();
     }
   }
@@ -683,6 +1173,7 @@ class AppState extends ChangeNotifier {
       return saved.length;
     } finally {
       _isLoading = false;
+      _hasInitialized = true;
       notifyListeners();
     }
   }
@@ -764,5 +1255,608 @@ class AppState extends ChangeNotifier {
       _orders[idx] = _orders[idx].copyWith(status: status);
     }
     notifyListeners();
+  }
+
+  Future<void> confirmOrderPayment(String orderId) async {
+    await _supabase.confirmOrderPayment(orderId);
+    final idx = _orders.indexWhere((o) => o.id == orderId);
+    if (idx != -1) {
+      _orders[idx] = _orders[idx].copyWith(
+        paymentStatus: 'paid',
+        status: 'processing',
+      );
+    }
+    notifyListeners();
+  }
+
+  // ---- Wallet Actions (Wholesaler Payouts, Commission Settlements & Admin Approval) ----
+
+  Future<void> refreshWalletData() async {
+    await _loadLiveSupabaseData();
+    notifyListeners();
+  }
+
+  Future<String?> requestWholesalerPayout({
+    required double amount,
+    required String bankName,
+    required String accountHolder,
+    required String iban,
+    String? cliqAlias,
+  }) async {
+    if (_currentProfile == null) return 'يجب تسجيل الدخول أولاً.';
+    _isLoading = true;
+    notifyListeners();
+    try {
+      await _supabase.requestWholesalerPayout(
+        amount: amount,
+        bankName: bankName,
+        accountHolder: accountHolder,
+        iban: iban,
+        cliqAlias: cliqAlias,
+      );
+      _currentProfile = _currentProfile!.copyWith(
+        bankName: bankName,
+        bankAccountHolder: accountHolder,
+        bankIban: iban.toUpperCase(),
+        bankCliqAlias: cliqAlias,
+      );
+      await _loadLiveSupabaseData();
+      return null;
+    } catch (e) {
+      if (kDebugMode) debugPrint('requestWholesalerPayout error: $e');
+      return SecurityValidator.safeUserError(
+        e,
+        'تعذر إرسال طلب السحب البنكي. تأكد من الرصيد المتاح ومن تشغيل supabase_production_setup.sql.',
+      );
+    } finally {
+      _isLoading = false;
+      _hasInitialized = true;
+      notifyListeners();
+    }
+  }
+
+  Future<String?> submitCommissionPayment({
+    required double amount,
+    required String paymentMethod,
+    Uint8List? receiptBytes,
+    String? receiptFileName,
+  }) async {
+    if (_currentProfile == null) return 'يجب تسجيل الدخول أولاً.';
+    _isLoading = true;
+    notifyListeners();
+    try {
+      String? receiptPath;
+      if (paymentMethod == 'cliq') {
+        if (receiptBytes == null || receiptFileName == null) {
+          return 'يرجى إرفاق صورة إيصال التحويل عبر كليك (CliQ).';
+        }
+        receiptPath = await _supabase.uploadBytes(
+          bucket: 'receipts',
+          fileName: receiptFileName,
+          bytes: receiptBytes,
+          isPublicBucket: false,
+        );
+      }
+      await _supabase.submitCommissionPayment(
+        amount: amount,
+        paymentMethod: paymentMethod,
+        receiptUrl: receiptPath,
+      );
+      await _loadLiveSupabaseData();
+      return null;
+    } catch (e) {
+      if (kDebugMode) debugPrint('submitCommissionPayment error: $e');
+      return SecurityValidator.safeUserError(
+        e,
+        'تعذر إرسال سداد العمولة. تأكد من الإيصال ومن تشغيل supabase_production_setup.sql.',
+      );
+    } finally {
+      _isLoading = false;
+      _hasInitialized = true;
+      notifyListeners();
+    }
+  }
+
+  Future<String?> adminProcessPayoutRequest({
+    required String requestId,
+    required String status,
+    String? bankReference,
+    String? notes,
+  }) async {
+    try {
+      await _supabase.adminProcessPayoutRequest(
+        requestId: requestId,
+        status: status,
+        bankReference: bankReference,
+        notes: notes,
+      );
+      await _loadLiveSupabaseData();
+      notifyListeners();
+      return null;
+    } catch (e) {
+      if (kDebugMode) debugPrint('adminProcessPayoutRequest error: $e');
+      return SecurityValidator.safeUserError(
+        e,
+        'تعذر تحديث حالة طلب السحب البنكي.',
+      );
+    }
+  }
+
+  Future<String?> adminVerifyCommissionPayment({
+    required String paymentId,
+    required String status,
+    String? notes,
+  }) async {
+    try {
+      await _supabase.adminVerifyCommissionPayment(
+        paymentId: paymentId,
+        status: status,
+        notes: notes,
+      );
+      await _loadLiveSupabaseData();
+      notifyListeners();
+      return null;
+    } catch (e) {
+      if (kDebugMode) debugPrint('adminVerifyCommissionPayment error: $e');
+      return SecurityValidator.safeUserError(
+        e,
+        'تعذر تحديث حالة سداد العمولة.',
+      );
+    }
+  }
+
+  /// Creates a Visa commission settlement + opens PayTabs MEPS URL;
+  /// cancels draft automatically if MEPS gateway cannot be reached.
+  Future<({String? paymentId, String? paymentUrl, String? error})>
+      startVisaCommissionPayment(double amount) async {
+    if (_currentProfile == null) {
+      return (paymentId: null, paymentUrl: null, error: 'يجب تسجيل الدخول.');
+    }
+    _isLoading = true;
+    notifyListeners();
+    try {
+      final paymentId = await _supabase.submitCommissionPayment(
+        amount: amount,
+        paymentMethod: 'card',
+      );
+      final url = await createMepsPaymentUrl(
+        paymentId,
+        paymentType: 'commission',
+      );
+      if (url == null) {
+        await _supabase.cancelUnpaidCommissionPayment(paymentId);
+        return (
+          paymentId: null,
+          paymentUrl: null,
+          error: _statusMessage ??
+              'تعذر فتح بوابة الدفع فيزا (PayTabs MEPS) ولم يتم تأكيد سداد العمولة.',
+        );
+      }
+      return (paymentId: paymentId, paymentUrl: url, error: null);
+    } catch (e) {
+      if (kDebugMode) debugPrint('startVisaCommissionPayment error: $e');
+      return (
+        paymentId: null,
+        paymentUrl: null,
+        error: SecurityValidator.safeUserError(
+          e,
+          'تعذر بدء دفع العمولة بالفيزا.',
+        ),
+      );
+    } finally {
+      _isLoading = false;
+      _hasInitialized = true;
+      notifyListeners();
+    }
+  }
+
+  Future<String> pollCommissionPaymentStatus(String paymentId) async {
+    final st = await _supabase.fetchCommissionPaymentStatus(paymentId);
+    if (st == 'paid') {
+      await _loadLiveSupabaseData();
+      notifyListeners();
+    }
+    return st;
+  }
+
+  Future<void> cancelUnpaidCommissionPayment(String paymentId) async {
+    try {
+      await _supabase.cancelUnpaidCommissionPayment(paymentId);
+      await _loadLiveSupabaseData();
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  // ---- Customer 5-Min Cancel & Wholesaler Cancel / Replacement ----
+
+  Future<String?> cancelOrderWithin5Min(String orderId) async {
+    _isLoading = true;
+    notifyListeners();
+    try {
+      await _supabase.cancelOrderWithin5Min(orderId);
+      await _loadLiveSupabaseData();
+      return null;
+    } catch (e) {
+      if (kDebugMode) debugPrint('cancelOrderWithin5Min error: $e');
+      return SecurityValidator.safeUserError(
+        e,
+        'انتهت مهلة الإلغاء (أول 5 دقائق) أو تم البدء بتجهيز الطلب بالفعل.',
+      );
+    } finally {
+      _isLoading = false;
+      _hasInitialized = true;
+      notifyListeners();
+    }
+  }
+
+  Future<String?> wholesalerCancelSubOrder({
+    required String subOrderId,
+    required String reason,
+  }) async {
+    _isLoading = true;
+    notifyListeners();
+    try {
+      await _supabase.wholesalerCancelSubOrder(
+        subOrderId: subOrderId,
+        reason: reason,
+      );
+      await _loadLiveSupabaseData();
+      return null;
+    } catch (e) {
+      if (kDebugMode) debugPrint('wholesalerCancelSubOrder error: $e');
+      return SecurityValidator.safeUserError(
+        e,
+        'تعذر إلغاء الطلب الفرعي.',
+      );
+    } finally {
+      _isLoading = false;
+      _hasInitialized = true;
+      notifyListeners();
+    }
+  }
+
+  Future<String?> wholesalerOfferReplacement({
+    required String subOrderId,
+    required String replacementProductId,
+    String? note,
+  }) async {
+    _isLoading = true;
+    notifyListeners();
+    try {
+      await _supabase.wholesalerOfferReplacement(
+        subOrderId: subOrderId,
+        replacementProductId: replacementProductId,
+        note: note,
+      );
+      await _loadLiveSupabaseData();
+      return null;
+    } catch (e) {
+      if (kDebugMode) debugPrint('wholesalerOfferReplacement error: $e');
+      return SecurityValidator.safeUserError(
+        e,
+        'تعذر إرسال عرض المنتج البديل.',
+      );
+    } finally {
+      _isLoading = false;
+      _hasInitialized = true;
+      notifyListeners();
+    }
+  }
+
+  Future<String?> retailerRespondReplacement({
+    required String subOrderId,
+    required bool accept,
+  }) async {
+    _isLoading = true;
+    notifyListeners();
+    try {
+      await _supabase.retailerRespondReplacement(
+        subOrderId: subOrderId,
+        accept: accept,
+      );
+      await _loadLiveSupabaseData();
+      return null;
+    } catch (e) {
+      if (kDebugMode) debugPrint('retailerRespondReplacement error: $e');
+      return SecurityValidator.safeUserError(
+        e,
+        'تعذر تسجيل ردك على المنتج البديل.',
+      );
+    } finally {
+      _isLoading = false;
+      _hasInitialized = true;
+      notifyListeners();
+    }
+  }
+
+  // ---- Subscriptions (Activated ONLY after confirmed payment) ----
+
+  Future<({String? subId, String? paymentUrl, String? error})>
+      startSubscriptionCheckout({
+    required String planCode,
+    required String billingCycle,
+    required String paymentMethod,
+    Uint8List? receiptBytes,
+    String? receiptFileName,
+  }) async {
+    if (_currentProfile == null) {
+      return (subId: null, paymentUrl: null, error: 'يجب تسجيل الدخول أولاً.');
+    }
+    _isLoading = true;
+    notifyListeners();
+    try {
+      String? receiptPath;
+      if (paymentMethod == 'cliq') {
+        if (receiptBytes == null || receiptFileName == null) {
+          return (
+            subId: null,
+            paymentUrl: null,
+            error: 'يرجى رفع صورة إيصال كليك (CliQ).',
+          );
+        }
+        receiptPath = await _supabase.uploadBytes(
+          bucket: 'receipts',
+          fileName: receiptFileName,
+          bytes: receiptBytes,
+          isPublicBucket: false,
+        );
+      }
+
+      final subId = await _supabase.createSubscriptionCheckout(
+        planCode: planCode,
+        billingCycle: billingCycle,
+        paymentMethod: paymentMethod,
+        receiptUrl: receiptPath,
+      );
+
+      if (paymentMethod == 'card') {
+        final url = await createMepsPaymentUrl(
+          subId,
+          paymentType: 'subscription',
+        );
+        if (url == null) {
+          await _supabase.cancelUnpaidSubscription(subId);
+          return (
+            subId: null,
+            paymentUrl: null,
+            error: _statusMessage ??
+                'تعذر فتح بوابة الدفع فيزا ولم يتم تفعيل الاشتراك.',
+          );
+        }
+        return (subId: subId, paymentUrl: url, error: null);
+      }
+
+      await _loadLiveSupabaseData();
+      return (subId: subId, paymentUrl: null, error: null);
+    } catch (e) {
+      if (kDebugMode) debugPrint('startSubscriptionCheckout error: $e');
+      return (
+        subId: null,
+        paymentUrl: null,
+        error: SecurityValidator.safeUserError(
+          e,
+          'تعذر إنشاء طلب الاشتراك. تأكد من تشغيل supabase_production_setup.sql.',
+        ),
+      );
+    } finally {
+      _isLoading = false;
+      _hasInitialized = true;
+      notifyListeners();
+    }
+  }
+
+  Future<String> pollSubscriptionPaymentStatus(String subId) async {
+    final st = await _supabase.fetchSubscriptionPaymentStatus(subId);
+    if (st == 'paid') {
+      await _loadLiveSupabaseData();
+      notifyListeners();
+    }
+    return st;
+  }
+
+  Future<void> cancelUnpaidSubscription(String subId) async {
+    try {
+      await _supabase.cancelUnpaidSubscription(subId);
+      await _loadLiveSupabaseData();
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  Future<String?> adminActivateSubscription({
+    required String subId,
+    required bool approve,
+  }) async {
+    try {
+      await _supabase.adminActivateSubscription(subId: subId, approve: approve);
+      await _loadLiveSupabaseData();
+      notifyListeners();
+      return null;
+    } catch (e) {
+      if (kDebugMode) debugPrint('adminActivateSubscription error: $e');
+      return SecurityValidator.safeUserError(e, 'تعذر تحديث حالة الاشتراك.');
+    }
+  }
+
+  // ---- Notifications, App Settings, User Control & Targeted Coupons ----
+
+  Future<void> markNotificationRead(String notificationId) async {
+    final idx = _notifications.indexWhere((n) => n.id == notificationId);
+    if (idx != -1) {
+      _notifications[idx] = _notifications[idx].copyWith(isRead: true);
+      notifyListeners();
+    }
+    try {
+      await _supabase.markNotificationRead(notificationId);
+    } catch (_) {}
+  }
+
+  Future<void> markAllNotificationsRead() async {
+    if (_currentProfile == null) return;
+    _notifications =
+        _notifications.map((n) => n.copyWith(isRead: true)).toList();
+    notifyListeners();
+    try {
+      await _supabase.markAllNotificationsRead(_currentProfile!.id);
+    } catch (_) {}
+  }
+
+  Future<String?> adminUpdateAppSettings(AppSettingsModel updated) async {
+    try {
+      await _supabase.adminUpdateAppSettings(updated);
+      _appSettings = updated;
+      notifyListeners();
+      return null;
+    } catch (e) {
+      if (kDebugMode) debugPrint('adminUpdateAppSettings error: $e');
+      return SecurityValidator.safeUserError(
+        e,
+        'تعذر حفظ إعدادات التطبيق. تأكد من تشغيل supabase_production_setup.sql.',
+      );
+    }
+  }
+
+  Future<String?> adminManageUser({
+    required String userId,
+    String? role,
+    bool? isVerified,
+    bool? isSuspended,
+  }) async {
+    try {
+      await _supabase.adminManageUser(
+        userId: userId,
+        role: role,
+        isVerified: isVerified,
+        isSuspended: isSuspended,
+      );
+      await _loadLiveSupabaseData();
+      notifyListeners();
+      return null;
+    } catch (e) {
+      if (kDebugMode) debugPrint('adminManageUser error: $e');
+      return SecurityValidator.safeUserError(e, 'تعذر تحديث بيانات المستخدم.');
+    }
+  }
+
+  Future<({int sentCount, String? error})> adminSendTargetedNotification({
+    required String title,
+    required String body,
+    String type = 'general',
+    String? couponCode,
+    String? targetRole,
+    String? targetCity,
+    List<String>? targetUserIds,
+    DateTime? registeredFrom,
+    DateTime? registeredTo,
+  }) async {
+    try {
+      final count = await _supabase.adminSendTargetedNotification(
+        title: title,
+        body: body,
+        type: type,
+        couponCode: couponCode,
+        targetRole: targetRole,
+        targetCity: targetCity,
+        targetUserIds: targetUserIds,
+        registeredFrom: registeredFrom,
+        registeredTo: registeredTo,
+      );
+      return (sentCount: count, error: null);
+    } catch (e) {
+      if (kDebugMode) debugPrint('adminSendTargetedNotification error: $e');
+      return (
+        sentCount: 0,
+        error: SecurityValidator.safeUserError(
+          e,
+          'تعذر إرسال الإشعار. تأكد من تشغيل supabase_production_setup.sql.',
+        ),
+      );
+    }
+  }
+
+  Future<({int notifiedCount, String? error})> adminCreateDiscountCoupon({
+    required String code,
+    required String title,
+    required String discountType,
+    required double discountValue,
+    double minOrderAmount = 0.000,
+    int? maxUses,
+    String? targetRole,
+    String? targetCity,
+    String? targetCategoryId,
+    List<String>? targetUserIds,
+    DateTime? registeredFrom,
+    DateTime? registeredTo,
+    DateTime? expiresAt,
+    bool notifyUsers = true,
+  }) async {
+    try {
+      final res = await _supabase.adminCreateDiscountCoupon(
+        code: code,
+        title: title,
+        discountType: discountType,
+        discountValue: discountValue,
+        minOrderAmount: minOrderAmount,
+        maxUses: maxUses,
+        targetRole: targetRole,
+        targetCity: targetCity,
+        targetCategoryId: targetCategoryId,
+        targetUserIds: targetUserIds,
+        registeredFrom: registeredFrom,
+        registeredTo: registeredTo,
+        expiresAt: expiresAt,
+        notifyUsers: notifyUsers,
+      );
+      await _loadLiveSupabaseData();
+      notifyListeners();
+      return (
+        notifiedCount: (res['notified_count'] as num?)?.toInt() ?? 0,
+        error: null,
+      );
+    } catch (e) {
+      if (kDebugMode) debugPrint('adminCreateDiscountCoupon error: $e');
+      return (
+        notifiedCount: 0,
+        error: SecurityValidator.safeUserError(
+          e,
+          'تعذر إنشاء كود الخصم (ربما الكود مستخدم مسبقاً أو القاعدة تحتاج تحديث).',
+        ),
+      );
+    }
+  }
+
+  Future<void> adminToggleCoupon(String couponId, bool isActive) async {
+    await _supabase.adminToggleCoupon(couponId, isActive);
+    await _loadLiveSupabaseData();
+    notifyListeners();
+  }
+
+  Future<({bool valid, double discountAmount, String message})>
+      validateCouponForCart(String code) async {
+    try {
+      final catIds = _cart.values
+          .map((c) => c.product.categoryId)
+          .whereType<String>()
+          .toSet()
+          .toList();
+      final res = await _supabase.validateDiscountCoupon(
+        code: code,
+        subtotal: cartSubtotal,
+        categoryIds: catIds,
+      );
+      return (
+        valid: res['valid'] == true,
+        discountAmount: JodFormatter.round3(
+          ((res['discount_amount'] ?? 0) as num).toDouble(),
+        ),
+        message: (res['message'] ?? 'كود غير صالح').toString(),
+      );
+    } catch (e) {
+      if (kDebugMode) debugPrint('validateCouponForCart error: $e');
+      return (
+        valid: false,
+        discountAmount: 0.000,
+        message: 'تعذر التحقق من كود الخصم حالياً.',
+      );
+    }
   }
 }

@@ -42,7 +42,7 @@ class PdfService {
                     ),
                   ),
                   pw.Text(
-                    'فاتورة طلب جملة رسمية (B2B Wholesale Invoice)',
+                    'فاتورة طلب جملة رسمية (Wholesale Invoice)',
                     style: const pw.TextStyle(fontSize: 11),
                   ),
                   pw.SizedBox(height: 6),

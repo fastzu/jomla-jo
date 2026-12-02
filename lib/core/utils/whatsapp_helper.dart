@@ -51,7 +51,7 @@ class WhatsAppHelper {
     return openWhatsApp(phone: phone, message: msg);
   }
 
-  /// Wholesaler -> Operations / Pickup notification
+  /// Wholesaler -> Customer (Retailer) packing / shipping status notification
   static Future<bool> sendSubOrderStatusNotification({
     required String phone,
     required String subOrderId,
@@ -59,16 +59,31 @@ class WhatsAppHelper {
     required String statusLabel,
     required String deliveryMethod,
     required String city,
-  }) {
-    final deliveryText =
-        deliveryMethod == 'pickup' ? 'استلام مباشر من المستودع' : 'توصيل مجمّع إلى $city';
-    final msg = '''إشعار تشغيل — منصة جُملة (Jomla.jo) 📦
-التاجر: $wholesalerName
-رقم الطلب الفرعي: #${subOrderId.substring(0, subOrderId.length > 8 ? 8 : subOrderId.length).toUpperCase()}
-الحالة الحالية: $statusLabel
+    String? retailerName,
+    String? parentOrderNumber,
+  }) async {
+    final normalized = normalizeJordanPhone(phone);
+    if (normalized.length < 9) {
+      return false;
+    }
+    final deliveryText = deliveryMethod == 'pickup'
+        ? 'استلام مباشر من المستودع'
+        : 'توصيل مجمّع إلى $city';
+    final greeting = (retailerName != null && retailerName.trim().isNotEmpty)
+        ? 'مرحباً ${retailerName.trim()} 👋'
+        : 'مرحباً عزيزي التاجر 👋';
+    final orderLine =
+        (parentOrderNumber != null && parentOrderNumber.trim().isNotEmpty)
+            ? 'رقم الطلب: $parentOrderNumber (الفرعي: #${subOrderId.substring(0, subOrderId.length > 8 ? 8 : subOrderId.length).toUpperCase()})'
+            : 'رقم الطلب الفرعي: #${subOrderId.substring(0, subOrderId.length > 8 ? 8 : subOrderId.length).toUpperCase()}';
+    final msg = '''$greeting
+تحديث حالة طلبك من منصة جُملة (Jomla.jo) 📦
+المستودع: $wholesalerName
+$orderLine
+الحالة الحالية: $statusLabel ✅
 طريقة التسليم: $deliveryText
 
-يرجى التنسيق للاستلام / الشحن في أقرب وقت.''';
+لأي استفسار يمكنك الرد مباشرة هنا. شكراً لتعاملكم مع جُملة 🇯🇴''';
     return openWhatsApp(phone: phone, message: msg);
   }
 

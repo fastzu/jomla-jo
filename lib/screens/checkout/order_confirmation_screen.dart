@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/jod_formatter.dart';
 import '../../core/utils/whatsapp_helper.dart';
@@ -13,8 +14,18 @@ class OrderConfirmationScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isCliqPending =
+        order.paymentMethod == 'cliq' && order.paymentStatus != 'paid';
+    final isCardPaid =
+        order.paymentMethod == 'card' && order.paymentStatus == 'paid';
+    final mapsUrl = order.effectiveGoogleMapsUrl;
+
     return Scaffold(
-      appBar: AppBar(title: const Text('تم تأكيد الطلب بنجاح')),
+      appBar: AppBar(
+        title: Text(
+          isCliqPending ? 'بانتظار مراجعة إيصال كليك' : 'تم تأكيد الطلب بنجاح',
+        ),
+      ),
       body: Center(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(20),
@@ -30,27 +41,48 @@ class OrderConfirmationScreen extends StatelessWidget {
                       child: Container(
                         width: 78,
                         height: 78,
-                        decoration: const BoxDecoration(
-                          color: JomlaColors.successSoft,
+                        decoration: BoxDecoration(
+                          color: isCliqPending
+                              ? JomlaColors.warningSoft
+                              : JomlaColors.successSoft,
                           shape: BoxShape.circle,
                         ),
-                        child: const Icon(
-                          Icons.check_circle_rounded,
-                          color: JomlaColors.success,
+                        child: Icon(
+                          isCliqPending
+                              ? Icons.hourglass_top_rounded
+                              : Icons.check_circle_rounded,
+                          color: isCliqPending
+                              ? JomlaColors.warning
+                              : JomlaColors.success,
                           size: 50,
                         ),
                       ),
                     ),
                     const SizedBox(height: 14),
-                    const Text(
-                      'تم استلام طلب الجملة وتقسيمه للمستودعات!',
+                    Text(
+                      isCliqPending
+                          ? 'تم إرسال الطلب — بانتظار تأكيد إيصال كليك (CliQ)'
+                          : isCardPaid
+                              ? 'تم تأكيد الدفع الإلكتروني وتأكيد طلب الجملة بنجاح!'
+                              : 'تم استلام طلب الجملة وتقسيمه للمستودعات!',
                       textAlign: TextAlign.center,
-                      style: TextStyle(
+                      style: const TextStyle(
                         fontSize: 20,
                         fontWeight: FontWeight.w800,
                         color: JomlaColors.navyDark,
                       ),
                     ),
+                    if (isCliqPending) ...[
+                      const SizedBox(height: 6),
+                      const Text(
+                        'سيتم تأكيد الطلب نهائياً وبدء التجهيز فور مراجعة إيصال التحويل البنكي من الإدارة.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: JomlaColors.textSecondary,
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 6),
                     Text(
                       'رقم الطلب المرجعي: ${order.orderNumber}',
@@ -75,6 +107,7 @@ class OrderConfirmationScreen extends StatelessWidget {
                           _infoRow('طريقة الاستلام', order.deliveryLabelAr),
                           _infoRow('المحافظة', order.shippingCity ?? 'عمّان'),
                           _infoRow('طريقة الدفع', order.paymentLabelAr),
+                          _infoRow('حالة الدفع', order.paymentStatusLabelAr),
                           _infoRow('عدد الطلبات الفرعية',
                               '${order.subOrders.length} مستودع'),
                           const Divider(),
@@ -86,6 +119,17 @@ class OrderConfirmationScreen extends StatelessWidget {
                         ],
                       ),
                     ),
+                    if (mapsUrl != null) ...[
+                      const SizedBox(height: 10),
+                      OutlinedButton.icon(
+                        onPressed: () => launchUrl(
+                          Uri.parse(mapsUrl),
+                          mode: LaunchMode.externalApplication,
+                        ),
+                        icon: const Icon(Icons.map_rounded, size: 18),
+                        label: const Text('فتح موقع المحل على خرائط Google'),
+                      ),
+                    ],
                     const SizedBox(height: 16),
 
                     // Sub-orders summary

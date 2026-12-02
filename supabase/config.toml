@@ -1,0 +1,15 @@
+# Supabase Edge Function gateway settings
+# Our functions validate caller JWTs directly via `supabase.auth.getUser()`
+# (supporting modern ES256 tokens) or HMAC-SHA256 webhooks (PayTabs MEPS).
+
+[functions.create-payment]
+verify_jwt = false
+
+[functions.payment-webhook]
+verify_jwt = false
+
+[functions.process-payout]
+verify_jwt = false
+
+[functions.send-push-notification]
+verify_jwt = false

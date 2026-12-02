@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
+import '../../widgets/jomla_toast.dart';
 import 'package:printing/printing.dart';
 import 'package:qr_flutter/qr_flutter.dart';
-import '../../core/config/supabase_config.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/whatsapp_helper.dart';
 import '../../models/order.dart';
@@ -38,17 +38,21 @@ class _PackingSlipPreviewScreenState extends State<PackingSlipPreviewScreen> {
         title: Text('بوليصة التجهيز ${sub.shortCode}'),
         actions: [
           IconButton(
-            tooltip: 'إشعار التجهيز عبر واتساب',
-            onPressed: () {
-              WhatsAppHelper.sendSubOrderStatusNotification(
-                phone: sub.retailerPhone.isNotEmpty
-                    ? sub.retailerPhone
-                    : SupabaseConfig.operationsWhatsapp,
+            tooltip: 'إشعار الزبون بالتجهيز عبر واتساب',
+            onPressed: () async {
+              if (sub.retailerPhone.trim().isEmpty) {
+                JomlaToast.show(context, 'رقم هاتف الزبون غير مسجّل على هذا الطلب.', type: JomlaToastType.warning);
+                return;
+              }
+              await WhatsAppHelper.sendSubOrderStatusNotification(
+                phone: sub.retailerPhone,
                 subOrderId: sub.id,
                 wholesalerName: sub.wholesalerName,
                 statusLabel: sub.statusLabelAr,
                 deliveryMethod: sub.deliveryMethod,
                 city: sub.shippingCity,
+                retailerName: sub.retailerName,
+                parentOrderNumber: sub.parentOrderNumber,
               );
             },
             icon: const Icon(Icons.chat_rounded, color: JomlaColors.whatsapp),

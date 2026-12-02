@@ -1,13 +1,17 @@
 import 'package:material_ui/material_ui.dart';
+import '../../widgets/jomla_toast.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../core/config/supabase_config.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/jod_formatter.dart';
 import '../../state/app_state.dart';
 import '../../widgets/animated_containers.dart';
+import '../../widgets/map_location_picker.dart';
 import 'order_confirmation_screen.dart';
+import 'payment_pending_screen.dart';
 
 class CheckoutScreen extends StatefulWidget {
   const CheckoutScreen({super.key});
@@ -25,14 +29,18 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   String _deliveryMethod = 'delivery'; // 'delivery' | 'pickup'
   String _paymentMethod = 'cod'; // 'cod' | 'cliq' | 'card'
 
-  // Card UI placeholders (PayTabs / MEPS ready)
-  final _cardNumberCtrl = TextEditingController();
-  final _cardExpiryCtrl = TextEditingController();
-  final _cardCvvCtrl = TextEditingController();
-
   // CliQ transfer receipt
   Uint8List? _receiptBytes;
   String? _receiptFileName;
+
+  // Optional Google Maps shop pin
+  PickedMapLocation? _pickedLocation;
+
+  // Discount coupon
+  final _couponCtrl = TextEditingController();
+  String? _appliedCouponCode;
+  double _discountAmount = 0.000;
+  bool _checkingCoupon = false;
 
   @override
   void initState() {
@@ -48,10 +56,31 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   void dispose() {
     _phoneCtrl.dispose();
     _addressCtrl.dispose();
-    _cardNumberCtrl.dispose();
-    _cardExpiryCtrl.dispose();
-    _cardCvvCtrl.dispose();
+    _couponCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _applyCoupon() async {
+    final code = _couponCtrl.text.trim().toUpperCase();
+    if (code.isEmpty) return;
+    setState(() => _checkingCoupon = true);
+    final res = await context.read<AppState>().validateCouponForCart(code);
+    if (!mounted) return;
+    setState(() {
+      _checkingCoupon = false;
+      if (res.valid) {
+        _appliedCouponCode = code;
+        _discountAmount = res.discountAmount;
+      } else {
+        _appliedCouponCode = null;
+        _discountAmount = 0.000;
+      }
+    });
+    JomlaToast.show(
+      context,
+      res.message,
+      type: res.valid ? JomlaToastType.success : JomlaToastType.error,
+    );
   }
 
   Future<void> _pickReceipt() async {
@@ -62,32 +91,33 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     final bytes = await file.readAsBytes();
     setState(() {
       _receiptBytes = bytes;
-      _receiptFileName = file.name;
+      _receiptFileName = file.name.isNotEmpty ? file.name : 'cliq_receipt.jpg';
     });
+  }
+
+  Future<void> _openMapPicker() async {
+    final result = await showDialog<PickedMapLocation>(
+      context: context,
+      builder: (_) => MapLocationPickerDialog(
+        governorate: _selectedCity,
+        initialLocation: _pickedLocation,
+      ),
+    );
+    if (result != null && mounted) {
+      setState(() => _pickedLocation = result);
+    }
   }
 
   Future<void> _placeOrder(double shippingFee, bool codAllowed) async {
     if (!_formKey.currentState!.validate()) return;
 
     if (_paymentMethod == 'cod' && !codAllowed) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-              'الدفع عند الاستلام متاح فقط للطلبات الأقل من 500.000 د.أ. يرجى اختيار كليك أو البطاقة.'),
-          backgroundColor: JomlaColors.danger,
-        ),
-      );
+      JomlaToast.show(context, 'الدفع عند الاستلام متاح فقط للطلبات الأقل من 500.000 د.أ. يرجى اختيار كليك أو البطاقة.', type: JomlaToastType.error);
       return;
     }
 
     if (_paymentMethod == 'cliq' && _receiptBytes == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content:
-              Text('يرجى رفع صورة إيصال التحويل عبر كليك (CliQ) قبل تأكيد الطلب.'),
-          backgroundColor: JomlaColors.warning,
-        ),
-      );
+      JomlaToast.show(context, 'يرجى رفع صورة إيصال التحويل عبر كليك (CliQ) قبل إرسال الطلب.', type: JomlaToastType.warning);
       return;
     }
 
@@ -101,22 +131,50 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       paymentMethod: _paymentMethod,
       receiptBytes: _receiptBytes,
       receiptFileName: _receiptFileName,
+      shippingLat: _pickedLocation?.latitude,
+      shippingLng: _pickedLocation?.longitude,
+      shippingMapsUrl: _pickedLocation?.googleMapsUrl,
     );
 
     if (!mounted) return;
     if (createdOrder != null) {
+      if (_paymentMethod == 'card') {
+        final paymentUrl = await state.createMepsPaymentUrl(createdOrder.id);
+        if (!mounted) return;
+        if (paymentUrl == null) {
+          // NEVER confirm an unpaid card order — cancel draft & restore stock
+          await state.cancelUnpaidOrder(createdOrder.id);
+          if (!mounted) return;
+          JomlaToast.show(context, state.statusMessage ??
+                    'تعذر فتح بوابة الدفع PayTabs MEPS ولم يتم تأكيد الطلب.', type: JomlaToastType.error, duration: const Duration(seconds: 6));
+          return;
+        }
+
+        // Open PayTabs MEPS payment page & hold user on PaymentPendingScreen
+        // until payment_status == 'paid' is confirmed by backend webhook.
+        await launchUrl(
+          Uri.parse(paymentUrl),
+          mode: LaunchMode.externalApplication,
+        );
+        if (!mounted) return;
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(
+            builder: (_) => PaymentPendingScreen(
+              order: createdOrder,
+              paymentUrl: paymentUrl,
+            ),
+          ),
+        );
+        return;
+      }
+
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(
           builder: (_) => OrderConfirmationScreen(order: createdOrder),
         ),
       );
     } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(state.statusMessage ?? 'تعذر إتمام الطلب'),
-          backgroundColor: JomlaColors.danger,
-        ),
-      );
+      JomlaToast.show(context, state.statusMessage ?? 'تعذر إتمام الطلب', type: JomlaToastType.error, duration: const Duration(seconds: 6));
     }
   }
 
@@ -132,8 +190,11 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       totalPacks: totalPacks,
     );
     final goodsSubtotal = state.cartSubtotal;
-    final grandTotal = JodFormatter.round3(goodsSubtotal + shippingFee);
-    final codAllowed = grandTotal < SupabaseConfig.codMaxOrderAmount;
+    final grandTotal = JodFormatter.round3(
+      (goodsSubtotal + shippingFee - _discountAmount)
+          .clamp(0.0, double.infinity),
+    );
+    final codAllowed = grandTotal < state.appSettings.codMaxAmount;
 
     if (!codAllowed && _paymentMethod == 'cod') {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -202,6 +263,121 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                             validator: (v) => (v == null || v.trim().isEmpty)
                                 ? 'يرجى إدخال عنوان المحل'
                                 : null,
+                          ),
+                          const SizedBox(height: 12),
+                          // Google Maps Location Picker Card
+                          Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: _pickedLocation != null
+                                  ? JomlaColors.successSoft
+                                  : JomlaColors.iceTint,
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: _pickedLocation != null
+                                    ? JomlaColors.success
+                                    : JomlaColors.border,
+                              ),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Row(
+                                  children: [
+                                    Icon(
+                                      _pickedLocation != null
+                                          ? Icons.pin_drop_rounded
+                                          : Icons.map_rounded,
+                                      color: _pickedLocation != null
+                                          ? JomlaColors.success
+                                          : JomlaColors.oceanBlue,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            _pickedLocation != null
+                                                ? 'تم تحديد موقع المحل عبر خرائط Google ✓'
+                                                : 'تحديد موقع المحل عبر خرائط Google (اختياري)',
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.w800,
+                                              fontSize: 13.5,
+                                              color: JomlaColors.navyDark,
+                                            ),
+                                          ),
+                                          Text(
+                                            _pickedLocation != null
+                                                ? 'الإحداثيات: ${_pickedLocation!.coordsLabel}'
+                                                : 'يساعد مندوب التوصيل على الوصول لمحلك بدقة عبر Google Maps',
+                                            style: const TextStyle(
+                                              fontSize: 11.5,
+                                              color: JomlaColors.textSecondary,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 10),
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 8,
+                                  children: [
+                                    ElevatedButton.icon(
+                                      onPressed: _openMapPicker,
+                                      style: ElevatedButton.styleFrom(
+                                        backgroundColor: JomlaColors.oceanBlue,
+                                        foregroundColor: Colors.white,
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 14,
+                                          vertical: 10,
+                                        ),
+                                      ),
+                                      icon: const Icon(
+                                        Icons.add_location_alt_rounded,
+                                        size: 18,
+                                      ),
+                                      label: Text(
+                                        _pickedLocation == null
+                                            ? 'تحديد الموقع على الخريطة'
+                                            : 'تعديل الموقع',
+                                      ),
+                                    ),
+                                    if (_pickedLocation != null) ...[
+                                      OutlinedButton.icon(
+                                        onPressed: () {
+                                          launchUrl(
+                                            Uri.parse(
+                                                _pickedLocation!.googleMapsUrl),
+                                            mode:
+                                                LaunchMode.externalApplication,
+                                          );
+                                        },
+                                        icon: const Icon(
+                                          Icons.open_in_new_rounded,
+                                          size: 16,
+                                        ),
+                                        label: const Text('معاينة في Google Maps'),
+                                      ),
+                                      TextButton.icon(
+                                        onPressed: () => setState(
+                                            () => _pickedLocation = null),
+                                        style: TextButton.styleFrom(
+                                          foregroundColor: JomlaColors.danger,
+                                        ),
+                                        icon: const Icon(Icons.close_rounded,
+                                            size: 16),
+                                        label: const Text('إزالة'),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ],
+                            ),
                           ),
                         ],
                       ),
@@ -336,13 +512,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                                               text: SupabaseConfig.cliqAlias,
                                             ),
                                           );
-                                          ScaffoldMessenger.of(context)
-                                              .showSnackBar(
-                                            const SnackBar(
-                                              content: Text(
-                                                  'تم نسخ اسم كليك: JOMLAJO'),
-                                            ),
-                                          );
+                                          JomlaToast.show(context, 'تم نسخ اسم كليك: JOMLAJO', type: JomlaToastType.info);
                                         },
                                         icon: const Icon(Icons.copy_rounded,
                                             size: 16),
@@ -388,52 +558,38 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                     ),
                     const SizedBox(height: 10),
 
-                    // Card (PayTabs / MEPS / Stripe ready) + Disabled Apple Pay & Google Pay
+                    // Card (PayTabs Jordan / MEPS Hosted Checkout — PCI-DSS compliant)
                     _PaymentOptionCard(
                       selected: _paymentMethod == 'card',
                       enabled: true,
                       title: 'بطاقة ائتمانية / فيزا (PayTabs MEPS)',
-                      subtitle: 'واجهة دفع إلكتروني جاهزة للربط مع PayTabs / Stripe',
+                      subtitle:
+                          'دفع إلكتروني آمن ومشفّر عبر بوابة PayTabs Jordan / MEPS',
                       icon: Icons.credit_card_rounded,
                       onTap: () => setState(() => _paymentMethod = 'card'),
                       expandedContent: _paymentMethod == 'card'
-                          ? Padding(
-                              padding: const EdgeInsets.only(top: 12),
-                              child: Column(
+                          ? Container(
+                              margin: const EdgeInsets.only(top: 12),
+                              padding: const EdgeInsets.all(14),
+                              decoration: BoxDecoration(
+                                color: JomlaColors.iceTint,
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                              child: const Row(
                                 children: [
-                                  TextFormField(
-                                    controller: _cardNumberCtrl,
-                                    keyboardType: TextInputType.number,
-                                    decoration: const InputDecoration(
-                                      labelText: 'رقم البطاقة (Visa / Mastercard)',
-                                      hintText: '4532 •••• •••• ••••',
-                                      prefixIcon: Icon(Icons.credit_card),
+                                  Icon(Icons.verified_user_rounded,
+                                      color: JomlaColors.oceanBlue),
+                                  SizedBox(width: 10),
+                                  Expanded(
+                                    child: Text(
+                                      'سيتم فتح صفحة الدفع الآمنة من PayTabs Jordan (MEPS) لإتمام الدفع ببطاقة Visa / Mastercard بدون حفظ أي بيانات بطاقة داخل التطبيق، وسيتم تأكيد طلبك تلقائياً فور نجاح الدفع.',
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        color: JomlaColors.navyDark,
+                                        fontWeight: FontWeight.w600,
+                                        height: 1.45,
+                                      ),
                                     ),
-                                  ),
-                                  const SizedBox(height: 10),
-                                  Row(
-                                    children: [
-                                      Expanded(
-                                        child: TextFormField(
-                                          controller: _cardExpiryCtrl,
-                                          decoration: const InputDecoration(
-                                            labelText: 'تاريخ الانتهاء',
-                                            hintText: 'MM/YY',
-                                          ),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 10),
-                                      Expanded(
-                                        child: TextFormField(
-                                          controller: _cardCvvCtrl,
-                                          obscureText: true,
-                                          decoration: const InputDecoration(
-                                            labelText: 'رمز الأمان CVV',
-                                            hintText: '***',
-                                          ),
-                                        ),
-                                      ),
-                                    ],
                                   ),
                                 ],
                               ),
@@ -479,7 +635,91 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                       ),
                     ],
 
-                    const SizedBox(height: 20),
+                    const SizedBox(height: 16),
+
+                    // Discount Coupon Box
+                    JomlaCard(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          const Row(
+                            children: [
+                              Icon(Icons.local_offer_rounded,
+                                  color: JomlaColors.oceanBlue, size: 19),
+                              SizedBox(width: 8),
+                              Text(
+                                'لديك كود خصم؟',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 14,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: TextField(
+                                  controller: _couponCtrl,
+                                  textCapitalization:
+                                      TextCapitalization.characters,
+                                  decoration: const InputDecoration(
+                                    isDense: true,
+                                    hintText: 'أدخل كود الخصم (مثال: JOMLA15)',
+                                    prefixIcon:
+                                        Icon(Icons.confirmation_number_outlined),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              ElevatedButton(
+                                onPressed: _checkingCoupon ? null : _applyCoupon,
+                                child: _checkingCoupon
+                                    ? const SizedBox(
+                                        width: 16,
+                                        height: 16,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                          color: Colors.white,
+                                        ),
+                                      )
+                                    : const Text('تطبيق'),
+                              ),
+                            ],
+                          ),
+                          if (_appliedCouponCode != null &&
+                              _discountAmount > 0) ...[
+                            const SizedBox(height: 8),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    'كود $_appliedCouponCode فعّال: خصم -${JodFormatter.format(_discountAmount)} ✓',
+                                    style: const TextStyle(
+                                      color: JomlaColors.success,
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 12.5,
+                                    ),
+                                  ),
+                                ),
+                                TextButton(
+                                  onPressed: () => setState(() {
+                                    _appliedCouponCode = null;
+                                    _discountAmount = 0.000;
+                                    _couponCtrl.clear();
+                                  }),
+                                  child: const Text('إزالة'),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+
+                    const SizedBox(height: 16),
 
                     // Order Splitting & Final Summary
                     JomlaCard(
@@ -530,6 +770,13 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                           const SizedBox(height: 4),
                           _summaryLine(
                               'أجرة التوصيل', JodFormatter.format(shippingFee)),
+                          if (_discountAmount > 0) ...[
+                            const SizedBox(height: 4),
+                            _summaryLine(
+                              'خصم الكوبون ($_appliedCouponCode)',
+                              '- ${JodFormatter.format(_discountAmount)}',
+                            ),
+                          ],
                           const SizedBox(height: 8),
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -572,10 +819,18 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                                         color: JomlaColors.navyDark,
                                       ),
                                     )
-                                  : const Icon(Icons.check_circle_rounded),
-                              label: const Text(
-                                'تأكيد وإرسال طلب الجملة',
-                                style: TextStyle(fontSize: 16),
+                                  : Icon(
+                                      _paymentMethod == 'card'
+                                          ? Icons.lock_rounded
+                                          : Icons.check_circle_rounded,
+                                    ),
+                              label: Text(
+                                _paymentMethod == 'card'
+                                    ? 'الانتقال لبوابة الدفع الآمنة (MEPS)'
+                                    : _paymentMethod == 'cliq'
+                                        ? 'إرسال الطلب وإيصال كليك للمراجعة'
+                                        : 'تأكيد وإرسال طلب الجملة',
+                                style: const TextStyle(fontSize: 16),
                               ),
                             ),
                           ),

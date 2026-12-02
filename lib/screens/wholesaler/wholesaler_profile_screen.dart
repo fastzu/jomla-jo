@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import '../../widgets/jomla_toast.dart';
 import 'package:provider/provider.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/jod_formatter.dart';
@@ -60,21 +61,10 @@ class _WholesalerProfileScreenState extends State<WholesalerProfileScreen> {
 
   void _addToCart(ProductModel product) {
     context.read<AppState>().addToCart(product);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-            'تمت إضافة ${product.moq} × ${product.unitType} من "${product.title}"'),
-        backgroundColor: JomlaColors.navyDark,
-        action: SnackBarAction(
-          label: 'عرض السلة',
-          textColor: JomlaColors.lightSky,
-          onPressed: () {
+    JomlaToast.show(context, 'تمت إضافة ${product.moq} × ${product.unitType} من "${product.title}"', type: JomlaToastType.info, actionLabel: 'عرض السلة', onAction: () {
             Navigator.pop(context);
             widget.onOpenCart();
-          },
-        ),
-      ),
-    );
+          });
   }
 
   @override

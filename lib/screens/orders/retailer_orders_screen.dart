@@ -1,15 +1,41 @@
-import 'package:material_ui/material_ui.dart';
+import 'dart:async';
+import '../../widgets/jomla_toast.dart';
 import 'package:intl/intl.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/jod_formatter.dart';
 import '../../core/utils/whatsapp_helper.dart';
+import '../../models/order.dart';
 import '../../state/app_state.dart';
 import '../../widgets/animated_containers.dart';
 import '../documents/invoice_preview_screen.dart';
 
-class RetailerOrdersScreen extends StatelessWidget {
+class RetailerOrdersScreen extends StatefulWidget {
   const RetailerOrdersScreen({super.key});
+
+  @override
+  State<RetailerOrdersScreen> createState() => _RetailerOrdersScreenState();
+}
+
+class _RetailerOrdersScreenState extends State<RetailerOrdersScreen> {
+  Timer? _countdownTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    // Refresh live 5-minute cancel countdown timers every second
+    _countdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _countdownTimer?.cancel();
+    super.dispose();
+  }
 
   Color _statusColor(String status) {
     switch (status) {
@@ -23,6 +49,59 @@ class RetailerOrdersScreen extends StatelessWidget {
       default:
         return JomlaColors.warning;
     }
+  }
+
+  String _formatCountdown(Duration d) {
+    final m = d.inMinutes.toString().padLeft(2, '0');
+    final s = (d.inSeconds % 60).toString().padLeft(2, '0');
+    return '$m:$s';
+  }
+
+  Future<void> _confirmCancelOrder(MasterOrderModel order) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text(
+          'إلغاء الطلب (خلال أول 5 دقائق)',
+          style: TextStyle(fontWeight: FontWeight.w800),
+        ),
+        content: Text(
+          'هل أنت متأكد من إلغاء الطلب ${order.orderNumber}؟ سيتم إرجاع الكميات للمستودعات فوراً.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('تراجع'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: JomlaColors.danger,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('نعم، إلغاء الطلب'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    final err =
+        await context.read<AppState>().cancelOrderWithin5Min(order.id);
+    if (!mounted) return;
+    JomlaToast.show(context, err ?? 'تم إلغاء الطلب ${order.orderNumber} بنجاح ✓', type: err == null ? JomlaToastType.success : JomlaToastType.error);
+  }
+
+  Future<void> _respondToReplacement(SubOrderModel sub, bool accept) async {
+    final err = await context.read<AppState>().retailerRespondReplacement(
+          subOrderId: sub.id,
+          accept: accept,
+        );
+    if (!mounted) return;
+    JomlaToast.show(context, err ??
+              (accept
+                  ? 'تم قبول المنتج البديل وإعادته للتجهيز ✓'
+                  : 'تم رفض البديل وإلغاء الطلب الفرعي.'), type: JomlaToastType.info);
   }
 
   @override
@@ -67,6 +146,11 @@ class RetailerOrdersScreen extends StatelessWidget {
       itemBuilder: (context, index) {
         final order = orders[index];
         final dateStr = DateFormat('yyyy/MM/dd – HH:mm').format(order.createdAt);
+        final canCancel = order.canCustomerCancel;
+        final remaining = order.cancelRemainingDuration;
+        final pendingReplacements = order.subOrders
+            .where((s) => s.replacementStatus == 'pending')
+            .toList();
 
         return Center(
           child: ConstrainedBox(
@@ -114,7 +198,11 @@ class RetailerOrdersScreen extends StatelessWidget {
                         padding: const EdgeInsets.symmetric(
                             horizontal: 10, vertical: 6),
                         decoration: BoxDecoration(
-                          color: JomlaColors.iceTint,
+                          color: sub.status == 'cancelled'
+                              ? JomlaColors.dangerSoft
+                              : sub.status == 'replacement_offered'
+                                  ? JomlaColors.warningSoft
+                                  : JomlaColors.iceTint,
                           borderRadius: BorderRadius.circular(10),
                         ),
                         child: Text(
@@ -128,6 +216,122 @@ class RetailerOrdersScreen extends StatelessWidget {
                       );
                     }).toList(),
                   ),
+
+                  // Replacement offers from wholesalers awaiting customer decision
+                  for (final rep in pendingReplacements) ...[
+                    const SizedBox(height: 12),
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: JomlaColors.warningSoft.withValues(alpha: 0.6),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: JomlaColors.warning),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            children: [
+                              const Icon(Icons.swap_horiz_rounded,
+                                  color: JomlaColors.warning),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  'عرض منتج بديل من ${rep.wholesalerName}',
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    color: JomlaColors.navyDark,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'البديل المقترح: ${rep.replacementProductTitle ?? "منتج بديل"}\n${rep.replacementNote ?? ""}',
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              color: JomlaColors.navyDark,
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              ElevatedButton.icon(
+                                onPressed: () =>
+                                    _respondToReplacement(rep, true),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: JomlaColors.success,
+                                  foregroundColor: Colors.white,
+                                ),
+                                icon: const Icon(Icons.check_rounded, size: 17),
+                                label: const Text('قبول المنتج البديل'),
+                              ),
+                              OutlinedButton.icon(
+                                onPressed: () =>
+                                    _respondToReplacement(rep, false),
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: JomlaColors.danger,
+                                ),
+                                icon: const Icon(Icons.close_rounded, size: 17),
+                                label: const Text('رفض وإلغاء الصنف'),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+
+                  // 5-Minute Customer Cancellation Banner
+                  if (canCancel) ...[
+                    const SizedBox(height: 12),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: JomlaColors.dangerSoft.withValues(alpha: 0.65),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.timer_outlined,
+                              color: JomlaColors.danger, size: 19),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'يمكنك إلغاء الطلب مجاناً خلال أول 5 دقائق (متبقي ${_formatCountdown(remaining)})',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: JomlaColors.danger,
+                              ),
+                            ),
+                          ),
+                          ElevatedButton(
+                            onPressed: state.isLoading
+                                ? null
+                                : () => _confirmCancelOrder(order),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: JomlaColors.danger,
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 8,
+                              ),
+                            ),
+                            child: const Text(
+                              'إلغاء الطلب',
+                              style: TextStyle(fontSize: 12),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+
                   const Divider(height: 20),
                   Row(
                     children: [
@@ -136,7 +340,7 @@ class RetailerOrdersScreen extends StatelessWidget {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              order.paymentLabelAr,
+                              '${order.paymentLabelAr} • ${order.paymentStatusLabelAr}',
                               style: const TextStyle(
                                 fontSize: 12,
                                 color: JomlaColors.textSecondary,
@@ -153,6 +357,17 @@ class RetailerOrdersScreen extends StatelessWidget {
                           ],
                         ),
                       ),
+                      if (order.effectiveGoogleMapsUrl != null) ...[
+                        IconButton.outlined(
+                          tooltip: 'موقع المحل على Google Maps',
+                          onPressed: () => launchUrl(
+                            Uri.parse(order.effectiveGoogleMapsUrl!),
+                            mode: LaunchMode.externalApplication,
+                          ),
+                          icon: const Icon(Icons.map_rounded, size: 18),
+                        ),
+                        const SizedBox(width: 6),
+                      ],
                       OutlinedButton.icon(
                         onPressed: () {
                           Navigator.of(context).push(

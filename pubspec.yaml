@@ -1,5 +1,5 @@
 name: jomla_jo
-description: "جُملة (Jomla.jo) - منصة الجملة الأردنية B2B بين أصحاب المحلات ومستودعات الجملة."
+description: "جُملة (Jomla.jo) - منصة الجملة الأردنية بين أصحاب المحلات ومستودعات الجملة."
 publish_to: 'none'
 
 version: 1.0.0+1
@@ -21,6 +21,11 @@ dependencies:
   image_picker: ^1.1.2
   file_picker: ^8.1.7
   excel: ^4.0.6
+  image: ^4.3.0
+  zxing2: ^0.2.3
+  flutter_map: ^7.0.2
+  latlong2: ^0.9.1
+  flutter_local_notifications: ^18.0.1
   url_launcher: ^6.3.1
   pdf: ^3.11.1
   printing: ^5.13.4

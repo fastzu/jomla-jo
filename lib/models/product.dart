@@ -8,7 +8,7 @@ class ProductModel {
   final String? description;
   final List<String> images;
   final String? videoUrl;
-  final String unitType; // قطعة، درزن 12 حبة، كرتونة 24 حبة، طقم
+  final String unitType; // قطعة، دزينة 12 حبة، كرتونة 24 حبة، طقم
   final int unitsPerPack;
   final double pricePerUnit; // Price per packaging unit in JOD (3 decimals)
   final int moq; // Minimum order quantity (in packaging units)

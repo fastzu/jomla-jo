@@ -56,9 +56,8 @@ class _JomlaAppState extends State<JomlaApp> {
         title: 'جُملة — Jomla.jo',
         debugShowCheckedModeBanner: false,
         theme: JomlaTheme.lightTheme(),
-        locale: const Locale('ar', 'JO'),
+        locale: const Locale('ar'),
         supportedLocales: const [
-          Locale('ar', 'JO'),
           Locale('ar'),
         ],
         localizationsDelegates: const [

@@ -60,7 +60,12 @@ class SubOrderModel {
   final double subtotal;
   final double commissionAmount; // 5% platform fee
   final double wholesalerPayout; // subtotal - commission
-  final String status; // 'new' | 'packed' | 'handed_to_shipping'
+  final String status; // 'new' | 'packed' | 'handed_to_shipping' | 'cancelled' | 'replacement_offered'
+  final String? cancellationReason;
+  final String? replacementProductId;
+  final String? replacementProductTitle;
+  final String? replacementNote;
+  final String? replacementStatus; // 'pending' | 'accepted' | 'rejected'
   final DateTime createdAt;
 
   // Hydrated fields
@@ -72,6 +77,10 @@ class SubOrderModel {
   final String shippingCity;
   final String retailerName;
   final String retailerPhone;
+  final String paymentMethod; // 'cod' | 'cliq' | 'card'
+  final String paymentStatus; // 'unpaid' | 'pending' | 'paid' | 'failed'
+  final String parentOrderStatus; // 'pending' | 'processing' | 'shipped' | 'delivered' | 'cancelled'
+  final String? shippingMapsUrl;
   final List<OrderItemModel> items;
 
   const SubOrderModel({
@@ -82,6 +91,11 @@ class SubOrderModel {
     required this.commissionAmount,
     required this.wholesalerPayout,
     required this.status,
+    this.cancellationReason,
+    this.replacementProductId,
+    this.replacementProductTitle,
+    this.replacementNote,
+    this.replacementStatus,
     required this.createdAt,
     this.wholesalerName = '',
     this.wholesalerCity = 'عمّان',
@@ -91,6 +105,10 @@ class SubOrderModel {
     this.shippingCity = 'عمّان',
     this.retailerName = '',
     this.retailerPhone = '',
+    this.paymentMethod = 'cod',
+    this.paymentStatus = 'unpaid',
+    this.parentOrderStatus = 'pending',
+    this.shippingMapsUrl,
     this.items = const [],
   });
 
@@ -103,6 +121,10 @@ class SubOrderModel {
         return 'تم التجهيز';
       case 'handed_to_shipping':
         return 'سُلم لشركة الشحن';
+      case 'cancelled':
+        return 'ملغي من التاجر';
+      case 'replacement_offered':
+        return 'بانتظار رد الزبون على المنتج البديل';
       default:
         return 'طلب جديد';
     }
@@ -124,6 +146,11 @@ class SubOrderModel {
       wholesalerPayout: JodFormatter.round3(
           ((json['wholesaler_payout'] ?? 0) as num).toDouble()),
       status: (json['status'] ?? 'new') as String,
+      cancellationReason: json['cancellation_reason'] as String?,
+      replacementProductId: json['replacement_product_id'] as String?,
+      replacementProductTitle: json['replacement_product_title'] as String?,
+      replacementNote: json['replacement_note'] as String?,
+      replacementStatus: json['replacement_status'] as String?,
       createdAt: json['created_at'] != null
           ? DateTime.tryParse(json['created_at'].toString()) ?? DateTime.now()
           : DateTime.now(),
@@ -143,8 +170,23 @@ class SubOrderModel {
       shippingCity: (parentOrder?['shipping_city'] ??
           json['shipping_city'] ??
           'عمّان') as String,
-      retailerName: (json['retailer_name'] ?? '') as String,
-      retailerPhone: (json['retailer_phone'] ?? '') as String,
+      retailerName: (parentOrder?['retailer_business_name'] ??
+          json['retailer_name'] ??
+          '') as String,
+      retailerPhone: (parentOrder?['shipping_phone'] ??
+          json['retailer_phone'] ??
+          '') as String,
+      paymentMethod: (parentOrder?['payment_method'] ??
+          json['payment_method'] ??
+          'cod') as String,
+      paymentStatus: (parentOrder?['payment_status'] ??
+          json['payment_status'] ??
+          'unpaid') as String,
+      parentOrderStatus: (parentOrder?['status'] ??
+          json['parent_order_status'] ??
+          'pending') as String,
+      shippingMapsUrl: (parentOrder?['shipping_maps_url'] ??
+          json['shipping_maps_url']) as String?,
       items: rawItems
           .map((e) => OrderItemModel.fromJson(e as Map<String, dynamic>))
           .toList(),
@@ -153,12 +195,21 @@ class SubOrderModel {
 
   SubOrderModel copyWith({
     String? status,
+    String? cancellationReason,
+    String? replacementProductId,
+    String? replacementProductTitle,
+    String? replacementNote,
+    String? replacementStatus,
     List<OrderItemModel>? items,
     String? parentOrderNumber,
     String? deliveryMethod,
     String? shippingCity,
     String? retailerName,
     String? retailerPhone,
+    String? paymentMethod,
+    String? paymentStatus,
+    String? parentOrderStatus,
+    String? shippingMapsUrl,
   }) {
     return SubOrderModel(
       id: id,
@@ -168,6 +219,12 @@ class SubOrderModel {
       commissionAmount: commissionAmount,
       wholesalerPayout: wholesalerPayout,
       status: status ?? this.status,
+      cancellationReason: cancellationReason ?? this.cancellationReason,
+      replacementProductId: replacementProductId ?? this.replacementProductId,
+      replacementProductTitle:
+          replacementProductTitle ?? this.replacementProductTitle,
+      replacementNote: replacementNote ?? this.replacementNote,
+      replacementStatus: replacementStatus ?? this.replacementStatus,
       createdAt: createdAt,
       wholesalerName: wholesalerName,
       wholesalerCity: wholesalerCity,
@@ -177,6 +234,10 @@ class SubOrderModel {
       shippingCity: shippingCity ?? this.shippingCity,
       retailerName: retailerName ?? this.retailerName,
       retailerPhone: retailerPhone ?? this.retailerPhone,
+      paymentMethod: paymentMethod ?? this.paymentMethod,
+      paymentStatus: paymentStatus ?? this.paymentStatus,
+      parentOrderStatus: parentOrderStatus ?? this.parentOrderStatus,
+      shippingMapsUrl: shippingMapsUrl ?? this.shippingMapsUrl,
       items: items ?? this.items,
     );
   }
@@ -192,7 +253,11 @@ class MasterOrderModel {
   final String? shippingCity;
   final String? shippingAddress;
   final String paymentMethod; // 'cod' | 'cliq' | 'card'
+  final String paymentStatus; // 'unpaid' | 'pending' | 'paid' | 'failed' | 'refunded'
   final String? paymentProofUrl;
+  final double? shippingLat;
+  final double? shippingLng;
+  final String? shippingMapsUrl;
   final String status; // 'pending' | 'processing' | 'shipped' | 'delivered' | 'cancelled'
   final DateTime createdAt;
 
@@ -212,7 +277,11 @@ class MasterOrderModel {
     this.shippingCity,
     this.shippingAddress,
     required this.paymentMethod,
+    this.paymentStatus = 'unpaid',
     this.paymentProofUrl,
+    this.shippingLat,
+    this.shippingLng,
+    this.shippingMapsUrl,
     required this.status,
     required this.createdAt,
     this.retailerName = '',
@@ -222,6 +291,16 @@ class MasterOrderModel {
   });
 
   double get goodsSubtotal => JodFormatter.round3(totalAmount - shippingFee);
+
+  /// Customer can cancel their own order within the first 5 minutes while pending.
+  Duration get cancelRemainingDuration {
+    final deadline = createdAt.add(const Duration(minutes: 5));
+    final diff = deadline.difference(DateTime.now());
+    return diff.isNegative ? Duration.zero : diff;
+  }
+
+  bool get canCustomerCancel =>
+      status == 'pending' && cancelRemainingDuration > Duration.zero;
 
   double get totalPlatformCommission => JodFormatter.round3(
       subOrders.fold<double>(0.0, (sum, s) => sum + s.commissionAmount));
@@ -239,6 +318,33 @@ class MasterOrderModel {
       default:
         return 'الدفع عند الاستلام (COD)';
     }
+  }
+
+  String get paymentStatusLabelAr {
+    switch (paymentStatus) {
+      case 'paid':
+        return 'تم تأكيد الدفع';
+      case 'pending':
+        return paymentMethod == 'cliq'
+            ? 'بانتظار مراجعة إيصال كليك'
+            : 'بانتظار تأكيد الدفع الإلكتروني';
+      case 'failed':
+        return 'فشل الدفع / ملغي';
+      case 'refunded':
+        return 'مسترد';
+      default:
+        return paymentMethod == 'cod' ? 'الدفع عند الاستلام' : 'غير مدفوع';
+    }
+  }
+
+  String? get effectiveGoogleMapsUrl {
+    if (shippingMapsUrl != null && shippingMapsUrl!.trim().isNotEmpty) {
+      return shippingMapsUrl!.trim();
+    }
+    if (shippingLat != null && shippingLng != null) {
+      return 'https://www.google.com/maps/search/?api=1&query=${shippingLat!.toStringAsFixed(6)},${shippingLng!.toStringAsFixed(6)}';
+    }
+    return null;
   }
 
   String get statusLabelAr {
@@ -265,8 +371,14 @@ class MasterOrderModel {
     final retailerBusiness = (retailer?['business_name'] ??
         json['retailer_business_name'] ??
         '') as String;
-    final retailerPhone =
-        (retailer?['phone'] ?? json['retailer_phone'] ?? '') as String;
+    final retailerPhone = (json['shipping_phone'] ??
+        retailer?['phone'] ??
+        json['retailer_phone'] ??
+        '') as String;
+    final paymentMethod = (json['payment_method'] ?? 'cod') as String;
+    final paymentStatus = (json['payment_status'] ?? 'unpaid') as String;
+    final status = (json['status'] ?? 'pending') as String;
+    final shippingMapsUrl = json['shipping_maps_url'] as String?;
 
     return MasterOrderModel(
       id: json['id'] as String,
@@ -279,9 +391,13 @@ class MasterOrderModel {
       deliveryMethod: deliveryMethod,
       shippingCity: json['shipping_city'] as String?,
       shippingAddress: json['shipping_address'] as String?,
-      paymentMethod: (json['payment_method'] ?? 'cod') as String,
+      paymentMethod: paymentMethod,
+      paymentStatus: paymentStatus,
       paymentProofUrl: json['payment_proof_url'] as String?,
-      status: (json['status'] ?? 'pending') as String,
+      shippingLat: (json['shipping_lat'] as num?)?.toDouble(),
+      shippingLng: (json['shipping_lng'] as num?)?.toDouble(),
+      shippingMapsUrl: shippingMapsUrl,
+      status: status,
       createdAt: json['created_at'] != null
           ? DateTime.tryParse(json['created_at'].toString()) ?? DateTime.now()
           : DateTime.now(),
@@ -297,6 +413,10 @@ class MasterOrderModel {
                 shippingCity: shippingCity,
                 retailerName: retailerBusiness,
                 retailerPhone: retailerPhone,
+                paymentMethod: paymentMethod,
+                paymentStatus: paymentStatus,
+                parentOrderStatus: status,
+                shippingMapsUrl: shippingMapsUrl,
               ))
           .toList(),
     );
@@ -304,6 +424,7 @@ class MasterOrderModel {
 
   MasterOrderModel copyWith({
     String? status,
+    String? paymentStatus,
     List<SubOrderModel>? subOrders,
   }) {
     return MasterOrderModel(
@@ -316,7 +437,11 @@ class MasterOrderModel {
       shippingCity: shippingCity,
       shippingAddress: shippingAddress,
       paymentMethod: paymentMethod,
+      paymentStatus: paymentStatus ?? this.paymentStatus,
       paymentProofUrl: paymentProofUrl,
+      shippingLat: shippingLat,
+      shippingLng: shippingLng,
+      shippingMapsUrl: shippingMapsUrl,
       status: status ?? this.status,
       createdAt: createdAt,
       retailerName: retailerName,
