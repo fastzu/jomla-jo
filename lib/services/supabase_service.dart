@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../core/utils/jod_formatter.dart';
 import '../core/utils/security_validator.dart';
+import '../models/ad_banner.dart';
 import '../models/app_settings.dart';
 import '../models/cart_item.dart';
 import '../models/category.dart';
@@ -320,6 +321,43 @@ class SupabaseService {
     return storagePath;
   }
 
+  /// Uploads an Ad Banner media file (image or MP4/MOV/WebM video) to the public `products` bucket under `{uid}/ads/...`.
+  Future<String> uploadAdMedia({
+    required String mediaType,
+    required String fileName,
+    required Uint8List bytes,
+  }) async {
+    final uid = _client.auth.currentUser?.id;
+    if (uid == null) {
+      throw Exception('يجب تسجيل الدخول لرفع الإعلانات.');
+    }
+
+    if (mediaType == 'video') {
+      final err = SecurityValidator.validateVideoUpload(bytes, fileName);
+      if (err != null) throw Exception(err);
+      final mime = SecurityValidator.detectVideoMimeType(fileName);
+      var cleanName = fileName.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+      if (cleanName.isEmpty || !cleanName.contains('.')) {
+        cleanName = 'ad_video.mp4';
+      }
+      final storagePath =
+          '$uid/ads/${DateTime.now().millisecondsSinceEpoch}_$cleanName';
+      await _client.storage.from('products').uploadBinary(
+            storagePath,
+            bytes,
+            fileOptions: FileOptions(contentType: mime, upsert: false),
+          );
+      return _client.storage.from('products').getPublicUrl(storagePath);
+    }
+
+    return uploadBytes(
+      bucket: 'products',
+      fileName: 'ad_$fileName',
+      bytes: bytes,
+      isPublicBucket: true,
+    );
+  }
+
   /// Resolves either an external URL or a private Supabase storage path into a short-lived signed URL.
   Future<String?> resolvePrivateFileUrl({
     required String bucket,
@@ -347,6 +385,10 @@ class SupabaseService {
     double? shippingLat,
     double? shippingLng,
     String? shippingMapsUrl,
+    DateTime? chequeDueDate,
+    String? chequeBankName,
+    String? chequeNumber,
+    String? chequeNotes,
   }) async {
     final payloadItems = <Map<String, dynamic>>[];
     for (final group in groups) {
@@ -371,6 +413,13 @@ class SupabaseService {
       params['p_shipping_lat'] = shippingLat;
       params['p_shipping_lng'] = shippingLng;
       params['p_shipping_maps_url'] = shippingMapsUrl;
+    }
+    if (paymentMethod == 'cheque' && chequeDueDate != null) {
+      params['p_cheque_due_date'] =
+          '${chequeDueDate.year.toString().padLeft(4, '0')}-${chequeDueDate.month.toString().padLeft(2, '0')}-${chequeDueDate.day.toString().padLeft(2, '0')}';
+      params['p_cheque_bank_name'] = chequeBankName;
+      params['p_cheque_number'] = chequeNumber;
+      params['p_cheque_notes'] = chequeNotes;
     }
 
     final orderId = await _client.rpc(
@@ -421,13 +470,47 @@ class SupabaseService {
     final res = await _client
         .from('sub_orders')
         .select(
-          '*, orders(order_number, delivery_method, shipping_city, shipping_phone, retailer_business_name, shipping_maps_url, payment_method, payment_status, status), profiles!sub_orders_wholesaler_id_fkey(business_name, city, phone), order_items(*, products(title, unit_type, units_per_pack))',
+          '*, orders(order_number, delivery_method, shipping_city, shipping_phone, retailer_business_name, shipping_maps_url, payment_method, payment_status, status, cheque_due_date, cheque_bank_name, cheque_number, cheque_notes, cheque_status, cheque_counter_due_date, cheque_counter_note), profiles!sub_orders_wholesaler_id_fkey(business_name, city, phone), order_items(*, products(title, unit_type, units_per_pack))',
         )
         .eq('wholesaler_id', wholesalerId)
         .order('created_at', ascending: false);
     return (res as List)
         .map((e) => SubOrderModel.fromJson(e as Map<String, dynamic>))
         .toList();
+  }
+
+  Future<void> wholesalerRespondCheque({
+    required String orderId,
+    required String action, // 'agree' | 'counter' | 'reject' | 'clear'
+    DateTime? counterDueDate,
+    String? counterNote,
+  }) async {
+    String? fmtDate(DateTime? d) => d == null
+        ? null
+        : '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+    await _client.rpc(
+      'wholesaler_respond_cheque',
+      params: {
+        'p_order_id': orderId,
+        'p_action': action,
+        'p_counter_due_date': fmtDate(counterDueDate),
+        'p_counter_note': counterNote,
+      },
+    );
+  }
+
+  Future<void> retailerRespondChequeCounter({
+    required String orderId,
+    required bool accept,
+  }) async {
+    await _client.rpc(
+      'retailer_respond_cheque_counter',
+      params: {
+        'p_order_id': orderId,
+        'p_accept': accept,
+      },
+    );
   }
 
   // ---- Wallet: Payout Requests & Commission Settlements ----
@@ -724,8 +807,82 @@ class SupabaseService {
         'p_shipping_amman': s.shippingAmman,
         'p_shipping_governorates': s.shippingGovernorates,
         'p_allow_new_registrations': s.allowNewRegistrations,
+        'p_ads_banner_enabled': s.adsBannerEnabled,
       },
     );
+  }
+
+  // ---- Ad Banners (Image & Video Carousel) ----
+
+  Future<List<AdBannerModel>> fetchAdBanners() async {
+    final res = await _client
+        .from('ad_banners')
+        .select()
+        .order('sort_order', ascending: true)
+        .order('created_at', ascending: false);
+    return (res as List)
+        .map((e) => AdBannerModel.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<String> adminCreateAdBanner({
+    required String title,
+    required String mediaType,
+    required String mediaUrl,
+    String? linkUrl,
+    int durationSeconds = 10,
+    bool isActive = true,
+  }) async {
+    final id = await _client.rpc(
+      'admin_create_ad_banner',
+      params: {
+        'p_title': title,
+        'p_media_type': mediaType,
+        'p_media_url': mediaUrl,
+        'p_link_url': linkUrl,
+        'p_duration_seconds': durationSeconds,
+        'p_is_active': isActive,
+      },
+    ) as String;
+    return id;
+  }
+
+  Future<void> adminToggleAdBanner(String adId, bool isActive) async {
+    await _client.rpc(
+      'admin_toggle_ad_banner',
+      params: {
+        'p_ad_id': adId,
+        'p_is_active': isActive,
+      },
+    );
+  }
+
+  Future<void> adminDeleteAdBanner(String adId) async {
+    await _client.rpc(
+      'admin_delete_ad_banner',
+      params: {'p_ad_id': adId},
+    );
+  }
+
+  RealtimeChannel subscribeToUserOrders({
+    required String userId,
+    required VoidCallback onOrdersChanged,
+  }) {
+    final channel = _client.channel('user-orders-$userId');
+    channel
+        .onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: 'orders',
+          filter: PostgresChangeFilter(
+            type: PostgresChangeFilterType.eq,
+            column: 'retailer_id',
+            value: userId,
+          ),
+          callback: (_) => onOrdersChanged(),
+        )
+        .subscribe();
+    return channel;
   }
 
   Future<void> adminManageUser({

@@ -262,3 +262,42 @@ class NetworkProductImage extends StatelessWidget {
     );
   }
 }
+
+/// Reusable pinned TabBar sliver delegate for mobile-friendly NestedScrollView dashboards.
+class PinnedTabBarDelegate extends SliverPersistentHeaderDelegate {
+  final TabBar tabBar;
+
+  const PinnedTabBarDelegate(this.tabBar);
+
+  @override
+  double get minExtent => tabBar.preferredSize.height + 1;
+
+  @override
+  double get maxExtent => tabBar.preferredSize.height + 1;
+
+  @override
+  Widget build(
+    BuildContext context,
+    double shrinkOffset,
+    bool overlapsContent,
+  ) {
+    return Material(
+      color: JomlaColors.surface,
+      elevation: overlapsContent ? 2 : 0,
+      child: Column(
+        children: [
+          Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 1120),
+              child: tabBar,
+            ),
+          ),
+          const Divider(height: 1),
+        ],
+      ),
+    );
+  }
+
+  @override
+  bool shouldRebuild(covariant PinnedTabBarDelegate oldDelegate) => true;
+}

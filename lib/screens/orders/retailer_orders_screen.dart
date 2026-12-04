@@ -217,6 +217,119 @@ class _RetailerOrdersScreenState extends State<RetailerOrdersScreen> {
                     }).toList(),
                   ),
 
+                  // Post-Dated Cheque Status & Counter-Proposal Agreement Card
+                  if (order.paymentMethod == 'cheque') ...[
+                    const SizedBox(height: 12),
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: order.chequeStatus == 'agreed' ||
+                                order.chequeStatus == 'cleared'
+                            ? JomlaColors.successSoft
+                            : JomlaColors.warningSoft.withValues(alpha: 0.65),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: order.chequeStatus == 'agreed' ||
+                                  order.chequeStatus == 'cleared'
+                              ? JomlaColors.success
+                              : JomlaColors.warning,
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            children: [
+                              const Icon(Icons.fact_check_rounded,
+                                  color: JomlaColors.navyDark, size: 19),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  'اتفاق الشيك: ${order.chequeStatusLabelAr}',
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    color: JomlaColors.navyDark,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'البنك: ${order.chequeBankName ?? "-"}'
+                            '${order.chequeDueDate != null ? " • تاريخ الاستحقاق: ${DateFormat('yyyy-MM-dd').format(order.chequeDueDate!)}" : ""}'
+                            '${order.chequeNumber != null ? " • رقم الشيك: ${order.chequeNumber}" : ""}',
+                            style: const TextStyle(fontSize: 12.5),
+                          ),
+                          if (order.chequeStatus == 'counter_proposed' &&
+                              order.chequeCounterDueDate != null) ...[
+                            const SizedBox(height: 8),
+                            Text(
+                              '📅 اقترح التاجر تعديل تاريخ استحقاق الشيك إلى: ${DateFormat('yyyy-MM-dd').format(order.chequeCounterDueDate!)}\n${order.chequeCounterNote ?? ""}',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 12.5,
+                                color: JomlaColors.navyDark,
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [
+                                ElevatedButton.icon(
+                                  onPressed: () async {
+                                    final err = await state
+                                        .retailerRespondChequeCounter(
+                                      orderId: order.id,
+                                      accept: true,
+                                    );
+                                    if (!context.mounted) return;
+                                    if (err == null) {
+                                      JomlaToast.success(context,
+                                          'تم الاتفاق على تاريخ الشيك الجديد وبدأ التجهيز ✓');
+                                    } else {
+                                      JomlaToast.error(context, err);
+                                    }
+                                  },
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: JomlaColors.success,
+                                    foregroundColor: Colors.white,
+                                  ),
+                                  icon: const Icon(Icons.check_rounded,
+                                      size: 17),
+                                  label: const Text('أوافق على التاريخ الجديد'),
+                                ),
+                                OutlinedButton.icon(
+                                  onPressed: () async {
+                                    final err = await state
+                                        .retailerRespondChequeCounter(
+                                      orderId: order.id,
+                                      accept: false,
+                                    );
+                                    if (!context.mounted) return;
+                                    if (err == null) {
+                                      JomlaToast.warning(context,
+                                          'تم إلغاء الطلب لعدم الاتفاق على تاريخ الشيك.');
+                                    } else {
+                                      JomlaToast.error(context, err);
+                                    }
+                                  },
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: JomlaColors.danger,
+                                  ),
+                                  icon:
+                                      const Icon(Icons.close_rounded, size: 17),
+                                  label: const Text('رفض وإلغاء الطلب'),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
+
                   // Replacement offers from wholesalers awaiting customer decision
                   for (final rep in pendingReplacements) ...[
                     const SizedBox(height: 12),

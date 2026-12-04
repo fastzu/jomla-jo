@@ -105,7 +105,22 @@ alter table public.orders
   add column if not exists cancelled_by text,
   add column if not exists cancellation_reason text,
   add column if not exists coupon_code text,
-  add column if not exists discount_amount numeric(10,3) not null default 0.000;
+  add column if not exists discount_amount numeric(10,3) not null default 0.000,
+  add column if not exists cheque_due_date date,
+  add column if not exists cheque_bank_name text,
+  add column if not exists cheque_number text,
+  add column if not exists cheque_notes text,
+  add column if not exists cheque_status text
+    check (cheque_status is null or cheque_status in ('proposed', 'counter_proposed', 'agreed', 'cleared', 'rejected')),
+  add column if not exists cheque_counter_due_date date,
+  add column if not exists cheque_counter_note text;
+
+-- توسيع طرق الدفع المسموحة على الطلبات لتشمل الشيك البنكي المؤجّل (cheque)
+alter table public.orders
+  drop constraint if exists orders_payment_method_check;
+alter table public.orders
+  add constraint orders_payment_method_check
+    check (payment_method in ('cod', 'cliq', 'card', 'cheque'));
 
 -- توسيع حالات الطلب الفرعي لدعم إلغاء التاجر أو عرض منتج بديل
 alter table public.sub_orders
@@ -153,11 +168,30 @@ create table if not exists public.app_settings (
   shipping_amman numeric(10,3) not null default 3.000,
   shipping_governorates numeric(10,3) not null default 5.000,
   allow_new_registrations boolean not null default true,
+  ads_banner_enabled boolean not null default true,
   updated_at timestamp with time zone default timezone('utc'::text, now()) not null
 );
 
+alter table public.app_settings
+  add column if not exists ads_banner_enabled boolean not null default true;
+
 insert into public.app_settings (id) values (1) on conflict (id) do nothing;
 alter table public.app_settings enable row level security;
+
+-- جدول شرائح الإعلانات (Ad Banners — صور وفيديو بإدارة الأدمن وتمرير تلقائي كل 10 ثواني)
+create table if not exists public.ad_banners (
+  id uuid default uuid_generate_v4() primary key,
+  title text not null default '',
+  media_type text not null default 'image' check (media_type in ('image', 'video')),
+  media_url text not null,
+  link_url text,
+  duration_seconds integer not null default 10 check (duration_seconds >= 3 and duration_seconds <= 60),
+  sort_order integer not null default 0,
+  is_active boolean not null default true,
+  created_at timestamp with time zone default timezone('utc'::text, now()) not null
+);
+
+alter table public.ad_banners enable row level security;
 
 -- جدول الإشعارات الفورية (مربوط مع Supabase Realtime + إشعارات الهاتف)
 create table if not exists public.notifications (
@@ -180,6 +214,12 @@ begin
     where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'notifications'
   ) then
     alter publication supabase_realtime add table public.notifications;
+  end if;
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'orders'
+  ) then
+    alter publication supabase_realtime add table public.orders;
   end if;
 exception when others then
   null;
@@ -593,6 +633,7 @@ grant execute on function public.get_catalog_products() to anon, authenticated;
 -- حذف النسخ القديمة لمنع تضارب الأسماء (Overload Ambiguity) في PostgREST
 drop function if exists public.place_verified_order(text, text, text, text, text, jsonb);
 drop function if exists public.place_verified_order(text, text, text, text, text, jsonb, double precision, double precision, text);
+drop function if exists public.place_verified_order(text, text, text, text, text, jsonb, double precision, double precision, text, text);
 
 create or replace function public.place_verified_order(
   p_delivery_method text,
@@ -604,7 +645,11 @@ create or replace function public.place_verified_order(
   p_shipping_lat double precision default null,
   p_shipping_lng double precision default null,
   p_shipping_maps_url text default null,
-  p_shipping_phone text default null
+  p_shipping_phone text default null,
+  p_cheque_due_date date default null,
+  p_cheque_bank_name text default null,
+  p_cheque_number text default null,
+  p_cheque_notes text default null
 )
 returns uuid
 language plpgsql
@@ -642,11 +687,14 @@ begin
   if p_delivery_method not in ('delivery', 'pickup') then
     raise exception 'Invalid delivery method';
   end if;
-  if p_payment_method not in ('cod', 'cliq', 'card') then
+  if p_payment_method not in ('cod', 'cliq', 'card', 'cheque') then
     raise exception 'Invalid payment method';
   end if;
   if p_payment_method = 'cliq' and (p_payment_proof_url is null or length(trim(p_payment_proof_url)) = 0) then
     raise exception 'CliQ transfer receipt proof is required';
+  end if;
+  if p_payment_method = 'cheque' and (p_cheque_due_date is null or length(trim(coalesce(p_cheque_bank_name, ''))) = 0) then
+    raise exception 'Cheque due date and bank name are required';
   end if;
   if p_items is null or jsonb_typeof(p_items) <> 'array' or jsonb_array_length(p_items) = 0 then
     raise exception 'Order items cannot be empty';
@@ -743,7 +791,9 @@ begin
     delivery_method, shipping_city, shipping_address,
     shipping_lat, shipping_lng, shipping_maps_url,
     shipping_phone, retailer_business_name,
-    payment_method, payment_proof_url, payment_status, status
+    payment_method, payment_proof_url, payment_status,
+    cheque_due_date, cheque_bank_name, cheque_number, cheque_notes, cheque_status,
+    status
   ) values (
     v_order_number, v_uid, v_grand_total, v_shipping_fee,
     p_delivery_method, left(p_shipping_city, 60), left(p_shipping_address, 300),
@@ -751,7 +801,12 @@ begin
     left(coalesce(nullif(trim(p_shipping_phone), ''), v_retailer_phone, ''), 30),
     left(coalesce(v_retailer_business, ''), 120),
     p_payment_method, p_payment_proof_url,
-    case when p_payment_method in ('card', 'cliq') then 'pending' else 'unpaid' end,
+    case when p_payment_method in ('card', 'cliq', 'cheque') then 'pending' else 'unpaid' end,
+    p_cheque_due_date,
+    nullif(left(trim(coalesce(p_cheque_bank_name, '')), 120), ''),
+    nullif(left(trim(coalesce(p_cheque_number, '')), 60), ''),
+    nullif(left(trim(coalesce(p_cheque_notes, '')), 250), ''),
+    case when p_payment_method = 'cheque' then 'proposed' else null end,
     'pending'
   )
   returning id into v_order_id;
@@ -803,8 +858,161 @@ begin
 end;
 $$;
 
-revoke all on function public.place_verified_order(text, text, text, text, text, jsonb, double precision, double precision, text, text) from public;
-grant execute on function public.place_verified_order(text, text, text, text, text, jsonb, double precision, double precision, text, text) to authenticated;
+revoke all on function public.place_verified_order(text, text, text, text, text, jsonb, double precision, double precision, text, text, date, text, text, text) from public;
+grant execute on function public.place_verified_order(text, text, text, text, text, jsonb, double precision, double precision, text, text, date, text, text, text) to authenticated;
+
+-- دوال الاتفاق المتبادل على الشيك المؤجّل بين التاجر والعميل
+create or replace function public.wholesaler_respond_cheque(
+  p_order_id uuid,
+  p_action text, -- 'agree' | 'counter' | 'reject' | 'clear'
+  p_counter_due_date date default null,
+  p_counter_note text default null
+)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_order record;
+begin
+  if v_uid is null then
+    raise exception 'Authentication required';
+  end if;
+  if not public.is_wholesaler_of_order(p_order_id) and not public.is_admin() then
+    raise exception 'Not authorized for this order';
+  end if;
+
+  select id, order_number, retailer_id, payment_method, cheque_due_date, cheque_status
+  into v_order
+  from public.orders
+  where id = p_order_id
+  for update;
+
+  if not found or v_order.payment_method <> 'cheque' then
+    raise exception 'Cheque order not found';
+  end if;
+
+  if p_action = 'agree' then
+    update public.orders
+    set cheque_status = 'agreed', status = 'processing'
+    where id = p_order_id;
+
+    insert into public.notifications (user_id, title, body, type)
+    values (
+      v_order.retailer_id,
+      '✅ تمت الموافقة على الشيك — ' || v_order.order_number,
+      'وافق التاجر على الدفع بشيك بتاريخ استحقاق ' || coalesce(to_char(v_order.cheque_due_date, 'YYYY-MM-DD'), '') || ' وبدأ تجهيز الطلب.',
+      'order'
+    );
+  elsif p_action = 'counter' then
+    if p_counter_due_date is null then
+      raise exception 'Counter due date is required';
+    end if;
+    update public.orders
+    set
+      cheque_status = 'counter_proposed',
+      cheque_counter_due_date = p_counter_due_date,
+      cheque_counter_note = left(coalesce(nullif(trim(p_counter_note), ''), 'نقترح تاريخ استحقاق أقرب لإتمام الاتفاق على الشيك'), 250)
+    where id = p_order_id;
+
+    insert into public.notifications (user_id, title, body, type)
+    values (
+      v_order.retailer_id,
+      '📅 مقترح تعديل تاريخ الشيك — ' || v_order.order_number,
+      'اقترح التاجر تعديل تاريخ استحقاق الشيك إلى ' || to_char(p_counter_due_date, 'YYYY-MM-DD') || '. افتح طلباتك للموافقة أو الرفض.',
+      'order'
+    );
+  elsif p_action = 'clear' then
+    update public.orders
+    set cheque_status = 'cleared', payment_status = 'paid', paid_at = now()
+    where id = p_order_id;
+  elsif p_action = 'reject' then
+    update public.products p
+    set stock_quantity = p.stock_quantity + oi.quantity
+    from public.order_items oi
+    join public.sub_orders s on s.id = oi.sub_order_id
+    where s.parent_order_id = p_order_id and s.status <> 'cancelled' and p.id = oi.product_id;
+
+    update public.sub_orders
+    set status = 'cancelled', cancellation_reason = 'رفض التاجر الدفع بالشيك المقترح'
+    where parent_order_id = p_order_id and status <> 'cancelled';
+
+    update public.orders
+    set cheque_status = 'rejected', status = 'cancelled', cancelled_by = 'wholesaler', cancellation_reason = 'رفض الدفع بالشيك المقترح'
+    where id = p_order_id;
+
+    insert into public.notifications (user_id, title, body, type)
+    values (
+      v_order.retailer_id,
+      '❌ لم تتم الموافقة على الشيك — ' || v_order.order_number,
+      'اعتذر التاجر عن قبول الشيك المقترح وتم إلغاء الطلب. يمكنك إعادة الطلب بطريقة دفع أخرى.',
+      'order'
+    );
+  else
+    raise exception 'Invalid cheque action';
+  end if;
+end;
+$$;
+
+revoke all on function public.wholesaler_respond_cheque(uuid, text, date, text) from public;
+grant execute on function public.wholesaler_respond_cheque(uuid, text, date, text) to authenticated;
+
+create or replace function public.retailer_respond_cheque_counter(
+  p_order_id uuid,
+  p_accept boolean
+)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_order record;
+begin
+  if v_uid is null then
+    raise exception 'Authentication required';
+  end if;
+
+  select id, retailer_id, cheque_counter_due_date, cheque_status
+  into v_order
+  from public.orders
+  where id = p_order_id
+  for update;
+
+  if not found or v_order.retailer_id <> v_uid then
+    raise exception 'Order not found';
+  end if;
+
+  if p_accept then
+    update public.orders
+    set
+      cheque_due_date = coalesce(v_order.cheque_counter_due_date, cheque_due_date),
+      cheque_status = 'agreed',
+      status = 'processing'
+    where id = p_order_id;
+  else
+    update public.products p
+    set stock_quantity = p.stock_quantity + oi.quantity
+    from public.order_items oi
+    join public.sub_orders s on s.id = oi.sub_order_id
+    where s.parent_order_id = p_order_id and s.status <> 'cancelled' and p.id = oi.product_id;
+
+    update public.sub_orders
+    set status = 'cancelled', cancellation_reason = 'لم يتم الاتفاق على تاريخ استحقاق الشيك'
+    where parent_order_id = p_order_id and status <> 'cancelled';
+
+    update public.orders
+    set cheque_status = 'rejected', status = 'cancelled', cancelled_by = 'retailer', cancellation_reason = 'رفض العميل تاريخ استحقاق الشيك المقترح'
+    where id = p_order_id;
+  end if;
+end;
+$$;
+
+revoke all on function public.retailer_respond_cheque_counter(uuid, boolean) from public;
+grant execute on function public.retailer_respond_cheque_counter(uuid, boolean) to authenticated;
 
 -- ----------------------------------------------------------------------------
 -- 7ب. دوال المحفظة المالية للتجار (سحب الأرباح البنكي + اقتطاع عمولة الكاش تلقائياً + سداد العمولة)
@@ -852,14 +1060,23 @@ begin
     and o.payment_method in ('card', 'cliq')
     and o.payment_status = 'paid';
 
-  -- عمولة طلبات الكاش (COD 5%) وتُقتطع تلقائياً من رصيد التاجر في حساب الشركة
+  -- عمولة طلبات الكاش (COD 5%) + عمولة الشيكات المستحقة فعلياً (cheque_due_date <= اليوم)
   select coalesce(sum(s.commission_amount), 0.000)
   into v_cod_commission
   from public.sub_orders s
   join public.orders o on o.id = s.parent_order_id
   where s.wholesaler_id = v_uid
     and o.status <> 'cancelled'
-    and o.payment_method = 'cod';
+    and s.status <> 'cancelled'
+    and (
+      o.payment_method = 'cod'
+      or (
+        o.payment_method = 'cheque'
+        and o.cheque_status in ('agreed', 'cleared')
+        and o.cheque_due_date is not null
+        and o.cheque_due_date <= current_date
+      )
+    );
 
   select coalesce(sum(amount), 0.000)
   into v_withdrawn
@@ -1415,6 +1632,8 @@ grant execute on function public.admin_activate_subscription(uuid, boolean) to a
 -- ----------------------------------------------------------------------------
 -- 7هـ. تحكم الأدمن الكامل بالتطبيق + الإشعارات المستهدفة + الخصومات بتاريخ تسجيل مخصص
 -- ----------------------------------------------------------------------------
+drop function if exists public.admin_update_app_settings(boolean, boolean, text, numeric, numeric, numeric, numeric, boolean);
+
 create or replace function public.admin_update_app_settings(
   p_maintenance_mode boolean,
   p_announcement_enabled boolean,
@@ -1423,7 +1642,8 @@ create or replace function public.admin_update_app_settings(
   p_cod_max_amount numeric,
   p_shipping_amman numeric,
   p_shipping_governorates numeric,
-  p_allow_new_registrations boolean
+  p_allow_new_registrations boolean,
+  p_ads_banner_enabled boolean default true
 )
 returns void
 language plpgsql
@@ -1445,13 +1665,98 @@ begin
     shipping_amman = greatest(0.000, round(coalesce(p_shipping_amman, 3.000)::numeric, 3)),
     shipping_governorates = greatest(0.000, round(coalesce(p_shipping_governorates, 5.000)::numeric, 3)),
     allow_new_registrations = coalesce(p_allow_new_registrations, true),
+    ads_banner_enabled = coalesce(p_ads_banner_enabled, true),
     updated_at = now()
   where id = 1;
 end;
 $$;
 
-revoke all on function public.admin_update_app_settings(boolean, boolean, text, numeric, numeric, numeric, numeric, boolean) from public;
-grant execute on function public.admin_update_app_settings(boolean, boolean, text, numeric, numeric, numeric, numeric, boolean) to authenticated;
+revoke all on function public.admin_update_app_settings(boolean, boolean, text, numeric, numeric, numeric, numeric, boolean, boolean) from public;
+grant execute on function public.admin_update_app_settings(boolean, boolean, text, numeric, numeric, numeric, numeric, boolean, boolean) to authenticated;
+
+-- دوال إدارة شريط الإعلانات (Ad Banners — صور وفيديو) للأدمن
+create or replace function public.admin_create_ad_banner(
+  p_title text,
+  p_media_type text,
+  p_media_url text,
+  p_link_url text default null,
+  p_duration_seconds integer default 10,
+  p_is_active boolean default true
+)
+returns uuid
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_id uuid;
+  v_next_sort integer;
+begin
+  if not public.is_admin() then
+    raise exception 'Admin privileges required';
+  end if;
+  if p_media_type not in ('image', 'video') then
+    raise exception 'Invalid media type';
+  end if;
+  if length(trim(coalesce(p_media_url, ''))) < 8 then
+    raise exception 'Media URL is required';
+  end if;
+
+  select coalesce(max(sort_order), 0) + 1 into v_next_sort from public.ad_banners;
+
+  insert into public.ad_banners (
+    title, media_type, media_url, link_url, duration_seconds, sort_order, is_active
+  ) values (
+    left(coalesce(trim(p_title), ''), 140),
+    p_media_type,
+    trim(p_media_url),
+    nullif(trim(coalesce(p_link_url, '')), ''),
+    greatest(3, least(60, coalesce(p_duration_seconds, 10))),
+    v_next_sort,
+    coalesce(p_is_active, true)
+  )
+  returning id into v_id;
+
+  return v_id;
+end;
+$$;
+
+revoke all on function public.admin_create_ad_banner(text, text, text, text, integer, boolean) from public;
+grant execute on function public.admin_create_ad_banner(text, text, text, text, integer, boolean) to authenticated;
+
+create or replace function public.admin_toggle_ad_banner(p_ad_id uuid, p_is_active boolean)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if not public.is_admin() then
+    raise exception 'Admin privileges required';
+  end if;
+  update public.ad_banners set is_active = coalesce(p_is_active, false) where id = p_ad_id;
+end;
+$$;
+
+revoke all on function public.admin_toggle_ad_banner(uuid, boolean) from public;
+grant execute on function public.admin_toggle_ad_banner(uuid, boolean) to authenticated;
+
+create or replace function public.admin_delete_ad_banner(p_ad_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if not public.is_admin() then
+    raise exception 'Admin privileges required';
+  end if;
+  delete from public.ad_banners where id = p_ad_id;
+end;
+$$;
+
+revoke all on function public.admin_delete_ad_banner(uuid) from public;
+grant execute on function public.admin_delete_ad_banner(uuid) to authenticated;
 
 create or replace function public.admin_manage_user(
   p_user_id uuid,
@@ -1800,6 +2105,7 @@ grant select on public.payout_requests to authenticated;
 grant select on public.commission_payments to authenticated;
 grant select on public.user_subscriptions to authenticated;
 grant select on public.app_settings to anon, authenticated;
+grant select on public.ad_banners to anon, authenticated;
 grant select, update on public.notifications to authenticated;
 grant select on public.discount_coupons to authenticated;
 
@@ -1948,6 +2254,11 @@ drop policy if exists "App settings public read" on public.app_settings;
 create policy "App settings public read"
 on public.app_settings for select
 using (true);
+
+drop policy if exists "Ad banners public read" on public.ad_banners;
+create policy "Ad banners public read"
+on public.ad_banners for select
+using (is_active = true or public.is_admin());
 
 drop policy if exists "Notifications own read" on public.notifications;
 drop policy if exists "Notifications own update" on public.notifications;

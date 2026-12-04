@@ -5,6 +5,7 @@ import 'package:jomla_jo/core/config/supabase_config.dart';
 import 'package:jomla_jo/core/utils/jod_formatter.dart';
 import 'package:jomla_jo/core/utils/security_validator.dart';
 import 'package:jomla_jo/core/utils/whatsapp_helper.dart';
+import 'package:jomla_jo/models/ad_banner.dart';
 import 'package:jomla_jo/models/category.dart';
 import 'package:jomla_jo/models/discount_coupon.dart';
 import 'package:jomla_jo/models/order.dart';
@@ -227,6 +228,63 @@ void main() {
       );
       expect(settledSummary.commissionDue, 0.000);
       expect(settledSummary.withdrawableBalance, 0.000);
+    });
+
+    test('defers post-dated cheque commission until cheque due date arrives',
+        () {
+      final visaSub = SubOrderModel(
+        id: 'sub-visa-2',
+        parentOrderId: 'ord-v2',
+        wholesalerId: 'w-1',
+        subtotal: 200.000,
+        commissionAmount: 10.000,
+        wholesalerPayout: 190.000,
+        status: 'packed',
+        paymentMethod: 'card',
+        paymentStatus: 'paid',
+        parentOrderStatus: 'processing',
+        createdAt: DateTime(2026, 12, 1),
+      );
+      final chequeSub = SubOrderModel(
+        id: 'sub-chq-1',
+        parentOrderId: 'ord-c1',
+        wholesalerId: 'w-1',
+        subtotal: 400.000,
+        commissionAmount: 20.000,
+        wholesalerPayout: 380.000,
+        status: 'packed',
+        paymentMethod: 'cheque',
+        paymentStatus: 'pending',
+        chequeStatus: 'agreed',
+        chequeBankName: 'البنك العربي',
+        chequeDueDate: DateTime(2027, 1, 15),
+        parentOrderStatus: 'processing',
+        createdAt: DateTime(2026, 12, 4),
+      );
+
+      // Before cheque due date (Dec 10, 2026): commission is DEFERRED, NOT deducted from Visa!
+      final beforeDue = WalletSummary.compute(
+        subOrders: [visaSub, chequeSub],
+        payouts: const [],
+        commissionPayments: const [],
+        asOfDate: DateTime(2026, 12, 10),
+      );
+      expect(beforeDue.deferredChequeCommission, 20.000);
+      expect(beforeDue.maturedChequeCommission, 0.000);
+      expect(beforeDue.withdrawableBalance, 190.000);
+      expect(beforeDue.commissionDue, 0.000);
+
+      // On cheque due date (Jan 15, 2027): 20.000 JOD commission matures & auto-deducts from Visa!
+      final onDue = WalletSummary.compute(
+        subOrders: [visaSub, chequeSub],
+        payouts: const [],
+        commissionPayments: const [],
+        asOfDate: DateTime(2027, 1, 15),
+      );
+      expect(onDue.deferredChequeCommission, 0.000);
+      expect(onDue.maturedChequeCommission, 20.000);
+      expect(onDue.withdrawableBalance, 170.000);
+      expect(onDue.commissionDue, 0.000);
     });
   });
 
@@ -462,6 +520,56 @@ void main() {
         ),
         0.000,
       );
+    });
+  });
+
+  group('Ad Banners & Live Order Progress Tracking', () {
+    test('parses image and video ad banners with 10-second default duration',
+        () {
+      final imgAd = AdBannerModel.fromJson({
+        'id': 'ad-1',
+        'title': 'عروض الجملة',
+        'media_type': 'image',
+        'media_url': 'https://cdn.jomla.jo/banner1.jpg',
+        'is_active': true,
+      });
+      expect(imgAd.isVideo, false);
+      expect(imgAd.durationSeconds, 10);
+
+      final videoAd = AdBannerModel.fromJson({
+        'id': 'ad-2',
+        'title': 'فيديو تعريفي',
+        'media_type': 'video',
+        'media_url': 'https://cdn.jomla.jo/promo.mp4',
+        'duration_seconds': 10,
+        'is_active': true,
+      });
+      expect(videoAd.isVideo, true);
+      expect(videoAd.durationSeconds, 10);
+    });
+
+    test('computes accurate live progress percentage across order lifecycle',
+        () {
+      MasterOrderModel buildWithStatus(String st) => MasterOrderModel(
+            id: 'ord-$st',
+            orderNumber: 'ORD-2026-999',
+            retailerId: 'r-1',
+            totalAmount: 100.000,
+            shippingFee: 3.000,
+            deliveryMethod: 'delivery',
+            paymentMethod: 'cod',
+            status: st,
+            createdAt: DateTime(2026, 12, 4),
+          );
+
+      expect(buildWithStatus('pending').progressPercent, 25);
+      expect(buildWithStatus('pending').isActiveForTracking, true);
+      expect(buildWithStatus('processing').progressPercent, 50);
+      expect(buildWithStatus('shipped').progressPercent, 75);
+      expect(buildWithStatus('delivered').progressPercent, 100);
+      expect(buildWithStatus('delivered').isActiveForTracking, false);
+      expect(buildWithStatus('cancelled').progressPercent, 0);
+      expect(buildWithStatus('cancelled').isActiveForTracking, false);
     });
   });
 }

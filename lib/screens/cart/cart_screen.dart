@@ -105,7 +105,7 @@ class CartScreen extends StatelessWidget {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  'السلة الذكية المقسّمة (${groups.length} مستودع)',
+                                  'السلة (${groups.length} مستودع)',
                                   style: const TextStyle(
                                     fontSize: 19,
                                     fontWeight: FontWeight.w800,

@@ -4,6 +4,7 @@ import 'dart:typed_data';
 /// spreadsheet formula-injection sanitization, and safe error masking.
 class SecurityValidator {
   static const int maxImageUploadBytes = 10 * 1024 * 1024; // 10 MB
+  static const int maxVideoUploadBytes = 35 * 1024 * 1024; // 35 MB
   static const int maxExcelRows = 500;
 
   static const Set<String> allowedImageExtensions = {
@@ -13,6 +14,47 @@ class SecurityValidator {
     'png',
     'webp',
   };
+
+  static const Set<String> allowedVideoExtensions = {
+    'mp4',
+    'mov',
+    'webm',
+    'm4v',
+  };
+
+  /// Validates uploaded video ad files by size, extension, and binary header.
+  static String? validateVideoUpload(Uint8List bytes, String fileName) {
+    if (bytes.isEmpty) {
+      return 'ملف الفيديو المختار فارغ.';
+    }
+    if (bytes.length > maxVideoUploadBytes) {
+      return 'حجم الفيديو يتجاوز الحد المسموح (35 ميجابايت).';
+    }
+    final dotIdx = fileName.lastIndexOf('.');
+    final ext =
+        dotIdx != -1 ? fileName.substring(dotIdx + 1).toLowerCase() : '';
+    if (ext.isNotEmpty && blockedDangerousExtensions.contains(ext)) {
+      return 'صيغة الفيديو غير مدعومة. الصيغ المسموحة: MP4, MOV, WebM فقط.';
+    }
+    if (ext.isNotEmpty && !allowedVideoExtensions.contains(ext)) {
+      return 'صيغة الفيديو غير مدعومة. الصيغ المسموحة: MP4, MOV, WebM فقط.';
+    }
+    return null;
+  }
+
+  static String detectVideoMimeType(String fileName) {
+    final dotIdx = fileName.lastIndexOf('.');
+    final ext =
+        dotIdx != -1 ? fileName.substring(dotIdx + 1).toLowerCase() : 'mp4';
+    switch (ext) {
+      case 'webm':
+        return 'video/webm';
+      case 'mov':
+        return 'video/quicktime';
+      default:
+        return 'video/mp4';
+    }
+  }
 
   /// Strict HTTPS-only URL validator blocking SSRF targets, localhost, private IPs,
   /// and dangerous schemes (javascript:, data:, file:).

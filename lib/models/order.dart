@@ -77,10 +77,17 @@ class SubOrderModel {
   final String shippingCity;
   final String retailerName;
   final String retailerPhone;
-  final String paymentMethod; // 'cod' | 'cliq' | 'card'
+  final String paymentMethod; // 'cod' | 'cliq' | 'card' | 'cheque'
   final String paymentStatus; // 'unpaid' | 'pending' | 'paid' | 'failed'
   final String parentOrderStatus; // 'pending' | 'processing' | 'shipped' | 'delivered' | 'cancelled'
   final String? shippingMapsUrl;
+  final DateTime? chequeDueDate;
+  final String? chequeBankName;
+  final String? chequeNumber;
+  final String? chequeNotes;
+  final String? chequeStatus; // 'proposed' | 'counter_proposed' | 'agreed' | 'cleared' | 'rejected'
+  final DateTime? chequeCounterDueDate;
+  final String? chequeCounterNote;
   final List<OrderItemModel> items;
 
   const SubOrderModel({
@@ -109,6 +116,13 @@ class SubOrderModel {
     this.paymentStatus = 'unpaid',
     this.parentOrderStatus = 'pending',
     this.shippingMapsUrl,
+    this.chequeDueDate,
+    this.chequeBankName,
+    this.chequeNumber,
+    this.chequeNotes,
+    this.chequeStatus,
+    this.chequeCounterDueDate,
+    this.chequeCounterNote,
     this.items = const [],
   });
 
@@ -187,6 +201,25 @@ class SubOrderModel {
           'pending') as String,
       shippingMapsUrl: (parentOrder?['shipping_maps_url'] ??
           json['shipping_maps_url']) as String?,
+      chequeDueDate: parentOrder?['cheque_due_date'] != null
+          ? DateTime.tryParse(parentOrder!['cheque_due_date'].toString())
+          : (json['cheque_due_date'] != null
+              ? DateTime.tryParse(json['cheque_due_date'].toString())
+              : null),
+      chequeBankName: (parentOrder?['cheque_bank_name'] ??
+          json['cheque_bank_name']) as String?,
+      chequeNumber:
+          (parentOrder?['cheque_number'] ?? json['cheque_number']) as String?,
+      chequeNotes:
+          (parentOrder?['cheque_notes'] ?? json['cheque_notes']) as String?,
+      chequeStatus:
+          (parentOrder?['cheque_status'] ?? json['cheque_status']) as String?,
+      chequeCounterDueDate: parentOrder?['cheque_counter_due_date'] != null
+          ? DateTime.tryParse(
+              parentOrder!['cheque_counter_due_date'].toString())
+          : null,
+      chequeCounterNote: (parentOrder?['cheque_counter_note'] ??
+          json['cheque_counter_note']) as String?,
       items: rawItems
           .map((e) => OrderItemModel.fromJson(e as Map<String, dynamic>))
           .toList(),
@@ -210,6 +243,13 @@ class SubOrderModel {
     String? paymentStatus,
     String? parentOrderStatus,
     String? shippingMapsUrl,
+    DateTime? chequeDueDate,
+    String? chequeBankName,
+    String? chequeNumber,
+    String? chequeNotes,
+    String? chequeStatus,
+    DateTime? chequeCounterDueDate,
+    String? chequeCounterNote,
   }) {
     return SubOrderModel(
       id: id,
@@ -238,6 +278,13 @@ class SubOrderModel {
       paymentStatus: paymentStatus ?? this.paymentStatus,
       parentOrderStatus: parentOrderStatus ?? this.parentOrderStatus,
       shippingMapsUrl: shippingMapsUrl ?? this.shippingMapsUrl,
+      chequeDueDate: chequeDueDate ?? this.chequeDueDate,
+      chequeBankName: chequeBankName ?? this.chequeBankName,
+      chequeNumber: chequeNumber ?? this.chequeNumber,
+      chequeNotes: chequeNotes ?? this.chequeNotes,
+      chequeStatus: chequeStatus ?? this.chequeStatus,
+      chequeCounterDueDate: chequeCounterDueDate ?? this.chequeCounterDueDate,
+      chequeCounterNote: chequeCounterNote ?? this.chequeCounterNote,
       items: items ?? this.items,
     );
   }
@@ -258,6 +305,13 @@ class MasterOrderModel {
   final double? shippingLat;
   final double? shippingLng;
   final String? shippingMapsUrl;
+  final DateTime? chequeDueDate;
+  final String? chequeBankName;
+  final String? chequeNumber;
+  final String? chequeNotes;
+  final String? chequeStatus; // 'proposed' | 'counter_proposed' | 'agreed' | 'cleared' | 'rejected'
+  final DateTime? chequeCounterDueDate;
+  final String? chequeCounterNote;
   final String status; // 'pending' | 'processing' | 'shipped' | 'delivered' | 'cancelled'
   final DateTime createdAt;
 
@@ -282,6 +336,13 @@ class MasterOrderModel {
     this.shippingLat,
     this.shippingLng,
     this.shippingMapsUrl,
+    this.chequeDueDate,
+    this.chequeBankName,
+    this.chequeNumber,
+    this.chequeNotes,
+    this.chequeStatus,
+    this.chequeCounterDueDate,
+    this.chequeCounterNote,
     required this.status,
     required this.createdAt,
     this.retailerName = '',
@@ -315,12 +376,32 @@ class MasterOrderModel {
         return 'تحويل فوري عبر كليك (CliQ)';
       case 'card':
         return 'بطاقة ائتمانية / PayTabs MEPS';
+      case 'cheque':
+        return 'شيك بنكي مؤجّل (باتفاق التاجر)';
       default:
         return 'الدفع عند الاستلام (COD)';
     }
   }
 
+  String get chequeStatusLabelAr {
+    switch (chequeStatus) {
+      case 'agreed':
+        return 'تم الاتفاق على الشيك ✓';
+      case 'counter_proposed':
+        return 'التاجر اقترح تاريخ استحقاق جديد';
+      case 'cleared':
+        return 'تم صرف الشيك ✓';
+      case 'rejected':
+        return 'مرفوض / ملغي';
+      default:
+        return 'بانتظار موافقة التاجر على الشيك';
+    }
+  }
+
   String get paymentStatusLabelAr {
+    if (paymentMethod == 'cheque') {
+      return chequeStatusLabelAr;
+    }
     switch (paymentStatus) {
       case 'paid':
         return 'تم تأكيد الدفع';
@@ -362,6 +443,39 @@ class MasterOrderModel {
     }
   }
 
+  /// 0..100 progress percentage for the Home tracker, OS notification, and Dynamic Island.
+  int get progressPercent {
+    switch (status) {
+      case 'processing':
+        return 50;
+      case 'shipped':
+        return 75;
+      case 'delivered':
+        return 100;
+      case 'cancelled':
+        return 0;
+      default:
+        return 25;
+    }
+  }
+
+  /// 0..3 active step index (0=received, 1=processing, 2=shipped, 3=delivered)
+  int get progressStepIndex {
+    switch (status) {
+      case 'processing':
+        return 1;
+      case 'shipped':
+        return 2;
+      case 'delivered':
+        return 3;
+      default:
+        return 0;
+    }
+  }
+
+  bool get isActiveForTracking =>
+      status == 'pending' || status == 'processing' || status == 'shipped';
+
   factory MasterOrderModel.fromJson(Map<String, dynamic> json) {
     final retailer = json['profiles'] as Map<String, dynamic>?;
     final rawSubs = json['sub_orders'] as List<dynamic>? ?? [];
@@ -379,6 +493,17 @@ class MasterOrderModel {
     final paymentStatus = (json['payment_status'] ?? 'unpaid') as String;
     final status = (json['status'] ?? 'pending') as String;
     final shippingMapsUrl = json['shipping_maps_url'] as String?;
+    final chequeDueDate = json['cheque_due_date'] != null
+        ? DateTime.tryParse(json['cheque_due_date'].toString())
+        : null;
+    final chequeBankName = json['cheque_bank_name'] as String?;
+    final chequeNumber = json['cheque_number'] as String?;
+    final chequeNotes = json['cheque_notes'] as String?;
+    final chequeStatus = json['cheque_status'] as String?;
+    final chequeCounterDueDate = json['cheque_counter_due_date'] != null
+        ? DateTime.tryParse(json['cheque_counter_due_date'].toString())
+        : null;
+    final chequeCounterNote = json['cheque_counter_note'] as String?;
 
     return MasterOrderModel(
       id: json['id'] as String,
@@ -397,6 +522,13 @@ class MasterOrderModel {
       shippingLat: (json['shipping_lat'] as num?)?.toDouble(),
       shippingLng: (json['shipping_lng'] as num?)?.toDouble(),
       shippingMapsUrl: shippingMapsUrl,
+      chequeDueDate: chequeDueDate,
+      chequeBankName: chequeBankName,
+      chequeNumber: chequeNumber,
+      chequeNotes: chequeNotes,
+      chequeStatus: chequeStatus,
+      chequeCounterDueDate: chequeCounterDueDate,
+      chequeCounterNote: chequeCounterNote,
       status: status,
       createdAt: json['created_at'] != null
           ? DateTime.tryParse(json['created_at'].toString()) ?? DateTime.now()
@@ -417,6 +549,13 @@ class MasterOrderModel {
                 paymentStatus: paymentStatus,
                 parentOrderStatus: status,
                 shippingMapsUrl: shippingMapsUrl,
+                chequeDueDate: chequeDueDate,
+                chequeBankName: chequeBankName,
+                chequeNumber: chequeNumber,
+                chequeNotes: chequeNotes,
+                chequeStatus: chequeStatus,
+                chequeCounterDueDate: chequeCounterDueDate,
+                chequeCounterNote: chequeCounterNote,
               ))
           .toList(),
     );
@@ -442,6 +581,13 @@ class MasterOrderModel {
       shippingLat: shippingLat,
       shippingLng: shippingLng,
       shippingMapsUrl: shippingMapsUrl,
+      chequeDueDate: chequeDueDate,
+      chequeBankName: chequeBankName,
+      chequeNumber: chequeNumber,
+      chequeNotes: chequeNotes,
+      chequeStatus: chequeStatus,
+      chequeCounterDueDate: chequeCounterDueDate,
+      chequeCounterNote: chequeCounterNote,
       status: status ?? this.status,
       createdAt: createdAt,
       retailerName: retailerName,

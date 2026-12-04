@@ -9,6 +9,7 @@ class AppSettingsModel {
   final double shippingAmman;
   final double shippingGovernorates;
   final bool allowNewRegistrations;
+  final bool adsBannerEnabled;
 
   const AppSettingsModel({
     this.maintenanceMode = false,
@@ -19,6 +20,7 @@ class AppSettingsModel {
     this.shippingAmman = 3.000,
     this.shippingGovernorates = 5.000,
     this.allowNewRegistrations = true,
+    this.adsBannerEnabled = true,
   });
 
   factory AppSettingsModel.fromJson(Map<String, dynamic> json) {
@@ -35,6 +37,7 @@ class AppSettingsModel {
       shippingGovernorates: JodFormatter.round3(
           ((json['shipping_governorates'] ?? 5) as num).toDouble()),
       allowNewRegistrations: (json['allow_new_registrations'] ?? true) as bool,
+      adsBannerEnabled: (json['ads_banner_enabled'] ?? true) as bool,
     );
   }
 
@@ -47,6 +50,7 @@ class AppSettingsModel {
     double? shippingAmman,
     double? shippingGovernorates,
     bool? allowNewRegistrations,
+    bool? adsBannerEnabled,
   }) {
     return AppSettingsModel(
       maintenanceMode: maintenanceMode ?? this.maintenanceMode,
@@ -59,6 +63,7 @@ class AppSettingsModel {
       shippingGovernorates: shippingGovernorates ?? this.shippingGovernorates,
       allowNewRegistrations:
           allowNewRegistrations ?? this.allowNewRegistrations,
+      adsBannerEnabled: adsBannerEnabled ?? this.adsBannerEnabled,
     );
   }
 }

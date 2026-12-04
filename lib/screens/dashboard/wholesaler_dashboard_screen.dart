@@ -2,6 +2,7 @@ import 'dart:typed_data';
 import '../../widgets/jomla_toast.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import '../../core/config/supabase_config.dart';
@@ -341,204 +342,216 @@ class _WholesalerDashboardScreenState extends State<WholesalerDashboardScreen>
       mySubOrders.fold<double>(0.0, (sum, s) => sum + s.wholesalerPayout),
     );
 
-    return Column(
-      children: [
-        // Top Header + Actions (Excel Import, Template, Profile) + KPI Cards
-        Container(
-          color: JomlaColors.surface,
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 1120),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 10,
-                    alignment: WrapAlignment.spaceBetween,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'لوحة تاجر الجملة — ${profile.businessName}',
-                            style: const TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.w800,
-                              color: JomlaColors.navyDark,
-                            ),
-                          ),
-                          Text(
-                            '${profile.city} • الحد الأدنى للطلب: ${JodFormatter.format(profile.minOrderAmount)}',
-                            style: const TextStyle(
-                              fontSize: 12.5,
-                              color: JomlaColors.textSecondary,
-                            ),
-                          ),
-                        ],
-                      ),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          ElevatedButton.icon(
-                            onPressed: () {
-                              Navigator.of(context).push(
-                                MaterialPageRoute(
-                                  builder: (_) => const WalletScreen(),
-                                ),
-                              );
-                            },
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: JomlaColors.navyDark,
-                              foregroundColor: Colors.white,
-                            ),
-                            icon: const Icon(
-                              Icons.account_balance_wallet_rounded,
-                              size: 18,
-                            ),
-                            label: const Text('المحفظة وسحب الأرباح'),
-                          ),
-                          OutlinedButton.icon(
-                            onPressed: () {
-                              Navigator.of(context).push(
-                                MaterialPageRoute(
-                                  builder: (_) => const SubscriptionsScreen(),
-                                ),
-                              );
-                            },
-                            icon: const Icon(
-                              Icons.workspace_premium_rounded,
-                              size: 18,
-                            ),
-                            label: const Text('الاشتراكات'),
-                          ),
-                          ElevatedButton.icon(
-                            onPressed: _openAddProductDialog,
-                            icon: const Icon(Icons.add_box_rounded, size: 18),
-                            label: const Text('إضافة منتج'),
-                          ),
-                          ElevatedButton.icon(
-                            onPressed: state.isLoading
-                                ? null
-                                : _pickAndImportExcel,
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: JomlaColors.success,
-                              foregroundColor: Colors.white,
-                            ),
-                            icon:
-                                const Icon(Icons.upload_file_rounded, size: 18),
-                            label: const Text('استيراد من إكسل'),
-                          ),
-                          OutlinedButton.icon(
-                            onPressed: _downloadExcelTemplate,
-                            icon: const Icon(Icons.download_rounded, size: 17),
-                            label: const Text('قالب إكسل'),
-                          ),
-                          OutlinedButton.icon(
-                            onPressed: () {
-                              Navigator.of(context).push(
-                                MaterialPageRoute(
-                                  builder: (_) => WholesalerProfileScreen(
-                                    wholesalerId: profile.id,
-                                    onOpenCart: widget.onOpenCart,
-                                  ),
-                                ),
-                              );
-                            },
-                            icon: const Icon(Icons.storefront_rounded, size: 17),
-                            label: const Text('بروفايلي العام'),
-                          ),
-                          OutlinedButton.icon(
-                            onPressed: () => _openEditProfileDialog(profile),
-                            icon: const Icon(Icons.edit_outlined, size: 17),
-                            label: const Text('تعديل البروفايل'),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-                  LayoutBuilder(
-                    builder: (context, constraints) {
-                      final wide = constraints.maxWidth > 720;
-                      final cards = [
-                        KpiStatCard(
-                          label: 'إجمالي المبيعات',
-                          value: JodFormatter.format(grossSales),
-                          icon: Icons.trending_up_rounded,
-                          accentColor: JomlaColors.oceanBlue,
-                          subtitle: '${mySubOrders.length} طلب فرعي',
-                        ),
-                        KpiStatCard(
-                          label: 'عمولة المنصة (5%)',
-                          value: JodFormatter.format(totalCommission),
-                          icon: Icons.percent_rounded,
-                          accentColor: JomlaColors.warning,
-                          subtitle: 'رسوم التشغيل والتسويق',
-                        ),
-                        KpiStatCard(
-                          label: 'صافي المستحقات للتحويل',
-                          value: JodFormatter.format(netPayout),
-                          icon: Icons.account_balance_wallet_rounded,
-                          accentColor: JomlaColors.success,
-                          subtitle: 'جاهز للتسوية المالية',
-                        ),
-                      ];
+    final wholesalerTabBar = TabBar(
+      controller: _tabController,
+      labelColor: JomlaColors.oceanBlue,
+      unselectedLabelColor: JomlaColors.textSecondary,
+      indicatorColor: JomlaColors.oceanBlue,
+      tabs: [
+        Tab(
+          icon: const Icon(Icons.inventory_2_outlined),
+          text: 'منتجات بروفايلي (${myProducts.length})',
+        ),
+        Tab(
+          icon: const Icon(Icons.local_shipping_outlined),
+          text: 'الطلبات الفرعية (${mySubOrders.length})',
+        ),
+      ],
+    );
 
-                      if (wide) {
-                        return Row(
-                          children: cards
-                              .map((c) => Expanded(
-                                    child: Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 5),
-                                      child: c,
+    return NestedScrollView(
+      headerSliverBuilder: (context, innerBoxIsScrolled) => [
+        SliverToBoxAdapter(
+          child: Container(
+            color: JomlaColors.surface,
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1120),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 10,
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'لوحة تاجر الجملة — ${profile.businessName}',
+                              style: const TextStyle(
+                                fontSize: 17,
+                                fontWeight: FontWeight.w800,
+                                color: JomlaColors.navyDark,
+                              ),
+                            ),
+                            Text(
+                              '${profile.city} • الحد الأدنى للطلب: ${JodFormatter.format(profile.minOrderAmount)}',
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                color: JomlaColors.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            ElevatedButton.icon(
+                              onPressed: () {
+                                Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) => const WalletScreen(),
+                                  ),
+                                );
+                              },
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: JomlaColors.navyDark,
+                                foregroundColor: Colors.white,
+                              ),
+                              icon: const Icon(
+                                Icons.account_balance_wallet_rounded,
+                                size: 18,
+                              ),
+                              label: const Text('المحفظة وسحب الأرباح'),
+                            ),
+                            OutlinedButton.icon(
+                              onPressed: () {
+                                Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) => const SubscriptionsScreen(),
+                                  ),
+                                );
+                              },
+                              icon: const Icon(
+                                Icons.workspace_premium_rounded,
+                                size: 18,
+                              ),
+                              label: const Text('الاشتراكات'),
+                            ),
+                            ElevatedButton.icon(
+                              onPressed: _openAddProductDialog,
+                              icon: const Icon(Icons.add_box_rounded, size: 18),
+                              label: const Text('إضافة منتج'),
+                            ),
+                            ElevatedButton.icon(
+                              onPressed: state.isLoading
+                                  ? null
+                                  : _pickAndImportExcel,
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: JomlaColors.success,
+                                foregroundColor: Colors.white,
+                              ),
+                              icon: const Icon(Icons.upload_file_rounded,
+                                  size: 18),
+                              label: const Text('استيراد من إكسل'),
+                            ),
+                            OutlinedButton.icon(
+                              onPressed: _downloadExcelTemplate,
+                              icon:
+                                  const Icon(Icons.download_rounded, size: 17),
+                              label: const Text('قالب إكسل'),
+                            ),
+                            OutlinedButton.icon(
+                              onPressed: () {
+                                Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) => WholesalerProfileScreen(
+                                      wholesalerId: profile.id,
+                                      onOpenCart: widget.onOpenCart,
                                     ),
-                                  ))
-                              .toList(),
+                                  ),
+                                );
+                              },
+                              icon:
+                                  const Icon(Icons.storefront_rounded, size: 17),
+                              label: const Text('بروفايلي العام'),
+                            ),
+                            OutlinedButton.icon(
+                              onPressed: () => _openEditProfileDialog(profile),
+                              icon: const Icon(Icons.edit_outlined, size: 17),
+                              label: const Text('تعديل البروفايل'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    LayoutBuilder(
+                      builder: (context, constraints) {
+                        final wide = constraints.maxWidth > 720;
+                        final cards = [
+                          KpiStatCard(
+                            label: 'إجمالي المبيعات',
+                            value: JodFormatter.format(grossSales),
+                            icon: Icons.trending_up_rounded,
+                            accentColor: JomlaColors.oceanBlue,
+                            subtitle: '${mySubOrders.length} طلب فرعي',
+                          ),
+                          KpiStatCard(
+                            label: 'عمولة المنصة',
+                            value: JodFormatter.format(totalCommission),
+                            icon: Icons.percent_rounded,
+                            accentColor: JomlaColors.warning,
+                            subtitle: 'رسوم التشغيل والتسويق',
+                          ),
+                          KpiStatCard(
+                            label: 'صافي المستحقات',
+                            value: JodFormatter.format(netPayout),
+                            icon: Icons.account_balance_wallet_rounded,
+                            accentColor: JomlaColors.success,
+                            subtitle: 'جاهز للتسوية المالية',
+                          ),
+                        ];
+
+                        if (wide) {
+                          return Row(
+                            children: cards
+                                .map((c) => Expanded(
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 5),
+                                        child: c,
+                                      ),
+                                    ))
+                                .toList(),
+                          );
+                        }
+                        return SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: cards
+                                .map((c) => SizedBox(
+                                      width: 225,
+                                      child: Padding(
+                                        padding:
+                                            const EdgeInsets.only(left: 10),
+                                        child: c,
+                                      ),
+                                    ))
+                                .toList(),
+                          ),
                         );
-                      }
-                      return Column(
-                        children: cards
-                            .map((c) => Padding(
-                                  padding: const EdgeInsets.only(bottom: 8),
-                                  child: c,
-                                ))
-                            .toList(),
-                      );
-                    },
-                  ),
-                  const SizedBox(height: 10),
-                  TabBar(
-                    controller: _tabController,
-                    labelColor: JomlaColors.oceanBlue,
-                    unselectedLabelColor: JomlaColors.textSecondary,
-                    indicatorColor: JomlaColors.oceanBlue,
-                    tabs: [
-                      Tab(
-                        icon: const Icon(Icons.inventory_2_outlined),
-                        text: 'منتجات بروفايلي (${myProducts.length})',
-                      ),
-                      Tab(
-                        icon: const Icon(Icons.local_shipping_outlined),
-                        text: 'الطلبات الفرعية الواردة (${mySubOrders.length})',
-                      ),
-                    ],
-                  ),
-                ],
+                      },
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
         ),
-
-        // Tabs Body
-        Expanded(
-          child: TabBarView(
-            controller: _tabController,
-            children: [
+        SliverPersistentHeader(
+          pinned: true,
+          delegate: PinnedTabBarDelegate(wholesalerTabBar),
+        ),
+      ],
+      body: TabBarView(
+        controller: _tabController,
+        children: [
               // Tab 1: Products + Inline Quick Edit
               myProducts.isEmpty
                   ? Center(
@@ -623,8 +636,6 @@ class _WholesalerDashboardScreenState extends State<WholesalerDashboardScreen>
                     ),
             ],
           ),
-        ),
-      ],
     );
   }
 }
@@ -918,6 +929,165 @@ class _WholesalerSubOrderCard extends StatelessWidget {
               ],
             ),
           ),
+          if (subOrder.paymentMethod == 'cheque') ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: subOrder.chequeStatus == 'agreed' ||
+                        subOrder.chequeStatus == 'cleared'
+                    ? JomlaColors.successSoft
+                    : JomlaColors.warningSoft.withValues(alpha: 0.7),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: subOrder.chequeStatus == 'agreed' ||
+                          subOrder.chequeStatus == 'cleared'
+                      ? JomlaColors.success
+                      : JomlaColors.warning,
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    '💳 دفع بشيك بنكي مؤجّل — ${subOrder.chequeBankName ?? ""}',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 13.5,
+                      color: JomlaColors.navyDark,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    'تاريخ الاستحقاق: ${subOrder.chequeDueDate != null ? DateFormat('yyyy-MM-dd').format(subOrder.chequeDueDate!) : "-"}'
+                    '${subOrder.chequeNumber != null ? " • رقم الشيك: ${subOrder.chequeNumber}" : ""}'
+                    '\nالعمولة (${JodFormatter.format(subOrder.commissionAmount)}) تُخصم تلقائياً عند حلول تاريخ استحقاق الشيك فقط.',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: JomlaColors.navyDark,
+                      height: 1.4,
+                    ),
+                  ),
+                  if (subOrder.chequeNotes != null &&
+                      subOrder.chequeNotes!.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      'ملاحظة العميل: ${subOrder.chequeNotes}',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: JomlaColors.textSecondary,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 8),
+                  if (subOrder.chequeStatus == 'proposed')
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        ElevatedButton.icon(
+                          onPressed: () async {
+                            final err = await state.wholesalerRespondCheque(
+                              orderId: subOrder.parentOrderId,
+                              action: 'agree',
+                            );
+                            if (!context.mounted) return;
+                            if (err == null) {
+                              JomlaToast.success(context,
+                                  'تمت الموافقة على الشيك وتثبيت تاريخ استحقاقه ✓');
+                            } else {
+                              JomlaToast.error(context, err);
+                            }
+                          },
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: JomlaColors.success,
+                            foregroundColor: Colors.white,
+                          ),
+                          icon: const Icon(Icons.check_circle_rounded, size: 17),
+                          label: const Text('قبول الشيك والاتفاق'),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: () =>
+                              _openCounterChequeDateDialog(context, state),
+                          icon: const Icon(Icons.event_repeat_rounded, size: 17),
+                          label: const Text('اقتراح تاريخ استحقاق آخر'),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: () async {
+                            final err = await state.wholesalerRespondCheque(
+                              orderId: subOrder.parentOrderId,
+                              action: 'reject',
+                            );
+                            if (!context.mounted) return;
+                            if (err == null) {
+                              JomlaToast.warning(
+                                  context, 'تم رفض الشيك وإلغاء الطلب.');
+                            } else {
+                              JomlaToast.error(context, err);
+                            }
+                          },
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: JomlaColors.danger,
+                          ),
+                          icon: const Icon(Icons.cancel_outlined, size: 17),
+                          label: const Text('رفض الشيك'),
+                        ),
+                      ],
+                    )
+                  else if (subOrder.chequeStatus == 'counter_proposed')
+                    Text(
+                      '⏳ تم إرسال تاريخ استحقاق مقترح (${subOrder.chequeCounterDueDate != null ? DateFormat('yyyy-MM-dd').format(subOrder.chequeCounterDueDate!) : ""}) — بانتظار موافقة العميل.',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 12,
+                        color: JomlaColors.oceanBlue,
+                      ),
+                    )
+                  else if (subOrder.chequeStatus == 'agreed')
+                    Wrap(
+                      spacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        const Text(
+                          '✅ تم الاتفاق على الشيك وتاريخ الاستحقاق',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 12.5,
+                            color: JomlaColors.success,
+                          ),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: () async {
+                            final err = await state.wholesalerRespondCheque(
+                              orderId: subOrder.parentOrderId,
+                              action: 'clear',
+                            );
+                            if (!context.mounted) return;
+                            if (err == null) {
+                              JomlaToast.success(
+                                  context, 'تم تسجيل صرف الشيك بنجاح ✓');
+                            } else {
+                              JomlaToast.error(context, err);
+                            }
+                          },
+                          icon: const Icon(Icons.verified_rounded, size: 16),
+                          label: const Text('تأكيد صرف الشيك'),
+                        ),
+                      ],
+                    )
+                  else if (subOrder.chequeStatus == 'cleared')
+                    const Text(
+                      '✅ تم صرف الشيك بالكامل',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 12.5,
+                        color: JomlaColors.success,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
           if (subOrder.status == 'cancelled' &&
               subOrder.cancellationReason != null) ...[
             const SizedBox(height: 10),
@@ -1045,6 +1215,86 @@ class _WholesalerSubOrderCard extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  Future<void> _openCounterChequeDateDialog(
+    BuildContext context,
+    AppState state,
+  ) async {
+    DateTime pickedDate =
+        subOrder.chequeDueDate ?? DateTime.now().add(const Duration(days: 15));
+    final noteCtrl = TextEditingController(
+      text: 'نقترح تقريب تاريخ استحقاق الشيك لإتمام الموافقة والتجهيز.',
+    );
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) => AlertDialog(
+          title: const Text(
+            'اقتراح تاريخ استحقاق بديل للشيك',
+            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              OutlinedButton.icon(
+                onPressed: () async {
+                  final now = DateTime.now();
+                  final d = await showDatePicker(
+                    context: ctx,
+                    initialDate: pickedDate,
+                    firstDate: now,
+                    lastDate: now.add(const Duration(days: 365)),
+                  );
+                  if (d != null) setDlgState(() => pickedDate = d);
+                },
+                icon: const Icon(Icons.event_rounded),
+                label: Text(
+                  'التاريخ المقترح: ${DateFormat('yyyy-MM-dd').format(pickedDate)}',
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: noteCtrl,
+                maxLines: 2,
+                decoration: const InputDecoration(
+                  labelText: 'ملاحظة للعميل',
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('إلغاء'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('إرسال المقترح للعميل'),
+            ),
+          ],
+        ),
+      ),
+    );
+    final note = noteCtrl.text.trim();
+    noteCtrl.dispose();
+    if (confirmed != true || !context.mounted) return;
+
+    final err = await state.wholesalerRespondCheque(
+      orderId: subOrder.parentOrderId,
+      action: 'counter',
+      counterDueDate: pickedDate,
+      counterNote: note,
+    );
+    if (!context.mounted) return;
+    if (err == null) {
+      JomlaToast.success(context,
+          'تم إرسال مقترح تاريخ الشيك الجديد للعميل بانتظار موافقته ✓');
+    } else {
+      JomlaToast.error(context, err);
+    }
   }
 
   Future<void> _openCancelSubOrderDialog(

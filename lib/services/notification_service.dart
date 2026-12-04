@@ -90,4 +90,62 @@ class DeviceNotificationService {
       if (kDebugMode) debugPrint('showPhoneNotification error: $e');
     }
   }
+
+  static const int _orderProgressNotifId = 77001;
+
+  /// Shows or updates a persistent live order progress notification in the OS status bar.
+  static Future<void> showOrderProgressNotification({
+    required String orderNumber,
+    required String statusLabel,
+    required int progressPercent,
+    String? subtitle,
+  }) async {
+    if (kIsWeb) return;
+    if (!_initialized) {
+      await initialize();
+    }
+    if (!_initialized) return;
+    try {
+      final clamped = progressPercent.clamp(0, 100);
+      final ongoing = clamped > 0 && clamped < 100;
+      final androidDetails = AndroidNotificationDetails(
+        'jomla_jo_order_progress',
+        'تتبع الطلبات المباشر',
+        channelDescription: 'شريط تقدم حي لحالة طلباتك في منصة جُملة',
+        importance: Importance.low,
+        priority: Priority.low,
+        onlyAlertOnce: true,
+        ongoing: ongoing,
+        showProgress: true,
+        maxProgress: 100,
+        progress: clamped,
+      );
+      const darwinDetails = DarwinNotificationDetails(
+        presentAlert: false,
+        presentBadge: false,
+        presentSound: false,
+      );
+      final details = NotificationDetails(
+        android: androidDetails,
+        iOS: darwinDetails,
+        macOS: darwinDetails,
+      );
+      await _plugin.show(
+        _orderProgressNotifId,
+        'طلب جُملة #$orderNumber • $statusLabel ($clamped%)',
+        subtitle ?? 'تتبع مباشر لحالة تجهيز وشحن طلبك',
+        details,
+        payload: orderNumber,
+      );
+    } catch (e) {
+      if (kDebugMode) debugPrint('showOrderProgressNotification error: $e');
+    }
+  }
+
+  static Future<void> cancelOrderProgressNotification() async {
+    if (kIsWeb || !_initialized) return;
+    try {
+      await _plugin.cancel(_orderProgressNotifId);
+    } catch (_) {}
+  }
 }

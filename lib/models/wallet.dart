@@ -135,6 +135,8 @@ class CommissionPaymentModel {
 enum WalletEntryType {
   electronicEarning, // + net payout held in company bank from Visa/CliQ paid order
   codCommissionDeducted, // - 5% platform fee owed from COD cash order
+  chequeCommissionMatured, // - 5% platform fee matured on/after cheque due date
+  chequeCommissionDeferred, // 0 (informational) — scheduled for future cheque due date
   bankPayout, // - withdrawal request to wholesaler's bank
   commissionSettlement, // + manual commission payment by wholesaler
 }
@@ -176,6 +178,8 @@ class WalletSummary {
   final double electronicNetEarnings;
   final double codGross;
   final double codCommissionOwed;
+  final double maturedChequeCommission;
+  final double deferredChequeCommission;
   final double codCommissionAutoDeducted;
   final double totalWithdrawnOrPending;
   final double totalCommissionPaid;
@@ -191,6 +195,8 @@ class WalletSummary {
     required this.electronicNetEarnings,
     required this.codGross,
     required this.codCommissionOwed,
+    required this.maturedChequeCommission,
+    required this.deferredChequeCommission,
     required this.codCommissionAutoDeducted,
     required this.totalWithdrawnOrPending,
     required this.totalCommissionPaid,
@@ -205,17 +211,25 @@ class WalletSummary {
     required List<SubOrderModel> subOrders,
     required List<PayoutRequestModel> payouts,
     required List<CommissionPaymentModel> commissionPayments,
+    DateTime? asOfDate,
   }) {
+    final now = asOfDate ?? DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+
     double electronicGross = 0.0;
     double electronicCommission = 0.0;
     double electronicNet = 0.0;
     double codGross = 0.0;
     double codCommission = 0.0;
+    double maturedChequeComm = 0.0;
+    double deferredChequeComm = 0.0;
 
     final entries = <WalletLedgerEntry>[];
 
     for (final s in subOrders) {
-      if (s.parentOrderStatus == 'cancelled') continue;
+      if (s.parentOrderStatus == 'cancelled' || s.status == 'cancelled') {
+        continue;
+      }
 
       if ((s.paymentMethod == 'card' || s.paymentMethod == 'cliq') &&
           s.paymentStatus == 'paid') {
@@ -231,7 +245,7 @@ class WalletSummary {
           title:
               'أرباح طلب إلكتروني (${s.paymentMethod == "card" ? "فيزا / MEPS" : "كليك"}) — ${s.shortCode}',
           subtitle:
-              'المبيعات: ${JodFormatter.format(s.subtotal)} • عمولة 5%: ${JodFormatter.format(s.commissionAmount)}',
+              'المبيعات: ${JodFormatter.format(s.subtotal)} • عمولة: ${JodFormatter.format(s.commissionAmount)}',
           signedAmount: s.wholesalerPayout,
           statusLabel: 'مودَع بحساب الشركة',
           createdAt: s.createdAt,
@@ -243,13 +257,54 @@ class WalletSummary {
         entries.add(WalletLedgerEntry(
           id: 'sub_cod_${s.id}',
           type: WalletEntryType.codCommissionDeducted,
-          title: 'عمولة طلب كاش (COD 5%) — ${s.shortCode}',
+          title: 'عمولة طلب كاش (COD) — ${s.shortCode}',
           subtitle:
               'قيمة الطلب الكاش: ${JodFormatter.format(s.subtotal)} • تُقتطع تلقائياً من رصيد الفيزا أو تُسدّد للمنصة',
           signedAmount: -s.commissionAmount,
           statusLabel: 'عمولة مستحقة',
           createdAt: s.createdAt,
         ));
+      } else if (s.paymentMethod == 'cheque' &&
+          (s.chequeStatus == 'agreed' || s.chequeStatus == 'cleared') &&
+          s.chequeDueDate != null) {
+        final due = DateTime(
+          s.chequeDueDate!.year,
+          s.chequeDueDate!.month,
+          s.chequeDueDate!.day,
+        );
+        final dueStr =
+            '${due.year}-${due.month.toString().padLeft(2, '0')}-${due.day.toString().padLeft(2, '0')}';
+
+        if (!due.isAfter(today)) {
+          // Cheque due date reached -> commission is now DUE & auto-netted!
+          maturedChequeComm =
+              JodFormatter.round3(maturedChequeComm + s.commissionAmount);
+          entries.add(WalletLedgerEntry(
+            id: 'sub_chq_due_${s.id}',
+            type: WalletEntryType.chequeCommissionMatured,
+            title: 'عمولة شيك مستحق ($dueStr) — ${s.shortCode}',
+            subtitle:
+                '${s.chequeBankName ?? "شيك بنكي"} • قيمة الطلب: ${JodFormatter.format(s.subtotal)} • حلّ موعد استحقاق الشيك',
+            signedAmount: -s.commissionAmount,
+            statusLabel: 'مستحق الخصم الآن',
+            createdAt: s.createdAt,
+          ));
+        } else {
+          // Cheque due date is in the future -> DEFERRED (not deducted yet!)
+          deferredChequeComm =
+              JodFormatter.round3(deferredChequeComm + s.commissionAmount);
+          final daysLeft = due.difference(today).inDays;
+          entries.add(WalletLedgerEntry(
+            id: 'sub_chq_def_${s.id}',
+            type: WalletEntryType.chequeCommissionDeferred,
+            title: 'عمولة شيك مؤجّل (تستحق $dueStr) — ${s.shortCode}',
+            subtitle:
+                '${s.chequeBankName ?? "شيك بنكي"} • لن تُخصم (${JodFormatter.format(s.commissionAmount)}) قبل موعد الاستحقاق (متبقي $daysLeft يوم)',
+            signedAmount: 0.000,
+            statusLabel: 'مؤجّلة لتاريخ الشيك',
+            createdAt: s.createdAt,
+          ));
+        }
       }
     }
 
@@ -285,7 +340,7 @@ class WalletSummary {
         type: WalletEntryType.commissionSettlement,
         title:
             'سداد عمولة للمنصة (${c.paymentMethod == "card" ? "فيزا" : "كليك"})',
-        subtitle: c.adminNotes ?? 'تسوية عمولة طلبات الدفع عند الاستلام',
+        subtitle: c.adminNotes ?? 'تسوية عمولة طلبات الكاش والشيكات المستحقة',
         signedAmount: c.status == 'paid' ? c.amount : 0.0,
         statusLabel: c.statusLabelAr,
         createdAt: c.createdAt,
@@ -294,12 +349,14 @@ class WalletSummary {
 
     entries.sort((a, b) => b.createdAt.compareTo(a.createdAt));
 
-    final autoDeducted = electronicNet >= codCommission
-        ? codCommission
+    final totalDueCommissions =
+        JodFormatter.round3(codCommission + maturedChequeComm);
+    final autoDeducted = electronicNet >= totalDueCommissions
+        ? totalDueCommissions
         : electronicNet;
 
     final net = JodFormatter.round3(
-      electronicNet - codCommission - withdrawnOrPending + commissionPaid,
+      electronicNet - totalDueCommissions - withdrawnOrPending + commissionPaid,
     );
     final withdrawable = net > 0 ? net : 0.000;
     final due = net < 0 ? JodFormatter.round3(-net) : 0.000;
@@ -310,6 +367,8 @@ class WalletSummary {
       electronicNetEarnings: electronicNet,
       codGross: codGross,
       codCommissionOwed: codCommission,
+      maturedChequeCommission: maturedChequeComm,
+      deferredChequeCommission: deferredChequeComm,
       codCommissionAutoDeducted: JodFormatter.round3(autoDeducted),
       totalWithdrawnOrPending: withdrawnOrPending,
       totalCommissionPaid: commissionPaid,

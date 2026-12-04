@@ -16,6 +16,10 @@ class OrderConfirmationScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final isCliqPending =
         order.paymentMethod == 'cliq' && order.paymentStatus != 'paid';
+    final isChequePending = order.paymentMethod == 'cheque' &&
+        order.chequeStatus != 'agreed' &&
+        order.chequeStatus != 'cleared';
+    final isPendingBanner = isCliqPending || isChequePending;
     final isCardPaid =
         order.paymentMethod == 'card' && order.paymentStatus == 'paid';
     final mapsUrl = order.effectiveGoogleMapsUrl;
@@ -23,7 +27,11 @@ class OrderConfirmationScreen extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          isCliqPending ? 'بانتظار مراجعة إيصال كليك' : 'تم تأكيد الطلب بنجاح',
+          isChequePending
+              ? 'بانتظار موافقة التاجر على الشيك'
+              : isCliqPending
+                  ? 'بانتظار مراجعة إيصال كليك'
+                  : 'تم تأكيد الطلب بنجاح',
         ),
       ),
       body: Center(
@@ -42,16 +50,16 @@ class OrderConfirmationScreen extends StatelessWidget {
                         width: 78,
                         height: 78,
                         decoration: BoxDecoration(
-                          color: isCliqPending
+                          color: isPendingBanner
                               ? JomlaColors.warningSoft
                               : JomlaColors.successSoft,
                           shape: BoxShape.circle,
                         ),
                         child: Icon(
-                          isCliqPending
+                          isPendingBanner
                               ? Icons.hourglass_top_rounded
                               : Icons.check_circle_rounded,
-                          color: isCliqPending
+                          color: isPendingBanner
                               ? JomlaColors.warning
                               : JomlaColors.success,
                           size: 50,
@@ -60,11 +68,13 @@ class OrderConfirmationScreen extends StatelessWidget {
                     ),
                     const SizedBox(height: 14),
                     Text(
-                      isCliqPending
-                          ? 'تم إرسال الطلب — بانتظار تأكيد إيصال كليك (CliQ)'
-                          : isCardPaid
-                              ? 'تم تأكيد الدفع الإلكتروني وتأكيد طلب الجملة بنجاح!'
-                              : 'تم استلام طلب الجملة وتقسيمه للمستودعات!',
+                      isChequePending
+                          ? 'تم إرسال عرض الشيك — بانتظار موافقة التاجر'
+                          : isCliqPending
+                              ? 'تم إرسال الطلب — بانتظار تأكيد إيصال كليك (CliQ)'
+                              : isCardPaid
+                                  ? 'تم تأكيد الدفع الإلكتروني وتأكيد طلب الجملة بنجاح!'
+                                  : 'تم استلام طلب الجملة وتقسيمه للمستودعات!',
                       textAlign: TextAlign.center,
                       style: const TextStyle(
                         fontSize: 20,
@@ -72,12 +82,14 @@ class OrderConfirmationScreen extends StatelessWidget {
                         color: JomlaColors.navyDark,
                       ),
                     ),
-                    if (isCliqPending) ...[
+                    if (isPendingBanner) ...[
                       const SizedBox(height: 6),
-                      const Text(
-                        'سيتم تأكيد الطلب نهائياً وبدء التجهيز فور مراجعة إيصال التحويل البنكي من الإدارة.',
+                      Text(
+                        isChequePending
+                            ? 'سيقوم التاجر بمراجعة تفاصيل الشيك وتاريخ استحقاقه والموافقة أو اقتراح تاريخ بديل؛ وسيصلك إشعار فوري على هاتفك.'
+                            : 'سيتم تأكيد الطلب نهائياً وبدء التجهيز فور مراجعة إيصال التحويل البنكي من الإدارة.',
                         textAlign: TextAlign.center,
-                        style: TextStyle(
+                        style: const TextStyle(
                           fontSize: 13,
                           color: JomlaColors.textSecondary,
                         ),

@@ -10,6 +10,8 @@
 	<string>جُملة Jomla.jo</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>يحتاج تطبيق جُملة إلى الوصول للصور لرفع رخصة المهن، إيصالات CliQ، وصور المنتجات.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>

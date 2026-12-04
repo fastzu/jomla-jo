@@ -351,24 +351,71 @@ class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
 
                   const SizedBox(height: 18),
 
-                  // Monthly / Yearly Toggle
-                  Center(
-                    child: SegmentedButton<String>(
-                      segments: const [
-                        ButtonSegment(
-                          value: 'monthly',
-                          label: Text('اشتراك شهري'),
-                          icon: Icon(Icons.calendar_view_month_rounded),
+                  // Clean 1-line Mobile-Friendly Monthly / Yearly Toggle
+                  Container(
+                    padding: const EdgeInsets.all(4),
+                    decoration: BoxDecoration(
+                      color: JomlaColors.iceTint,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: JomlaColors.border),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(10),
+                            onTap: () =>
+                                setState(() => _billingCycle = 'monthly'),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(vertical: 11),
+                              decoration: BoxDecoration(
+                                color: _billingCycle == 'monthly'
+                                    ? JomlaColors.oceanBlue
+                                    : Colors.transparent,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Text(
+                                'اشتراك شهري',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 13.5,
+                                  color: _billingCycle == 'monthly'
+                                      ? Colors.white
+                                      : JomlaColors.navyDark,
+                                ),
+                              ),
+                            ),
+                          ),
                         ),
-                        ButtonSegment(
-                          value: 'yearly',
-                          label: Text('اشتراك سنوي (وفر شهرين!)'),
-                          icon: Icon(Icons.savings_rounded),
+                        Expanded(
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(10),
+                            onTap: () =>
+                                setState(() => _billingCycle = 'yearly'),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(vertical: 11),
+                              decoration: BoxDecoration(
+                                color: _billingCycle == 'yearly'
+                                    ? JomlaColors.oceanBlue
+                                    : Colors.transparent,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Text(
+                                'سنوي (وفر شهرين!)',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 13.5,
+                                  color: _billingCycle == 'yearly'
+                                      ? Colors.white
+                                      : JomlaColors.navyDark,
+                                ),
+                              ),
+                            ),
+                          ),
                         ),
                       ],
-                      selected: {_billingCycle},
-                      onSelectionChanged: (s) =>
-                          setState(() => _billingCycle = s.first),
                     ),
                   ),
 

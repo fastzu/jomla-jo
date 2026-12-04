@@ -275,117 +275,130 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
       orders.fold<double>(0.0, (sum, o) => sum + o.totalPlatformCommission),
     );
 
-    return Column(
-      children: [
-        Container(
-          color: JomlaColors.surface,
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 1100),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const Text(
-                    'لوحة الإدارة العليا — Jomla.jo Super Admin',
-                    style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w900,
-                      color: JomlaColors.navyDark,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  LayoutBuilder(
-                    builder: (context, constraints) {
-                      final wide = constraints.maxWidth > 720;
-                      final cards = [
-                        KpiStatCard(
-                          label: 'بانتظار التوثيق',
-                          value: '${pendingProfiles.length} حساب',
-                          icon: Icons.verified_user_outlined,
-                          accentColor: JomlaColors.warning,
-                          subtitle: 'رخص مهن وسجلات تجارية',
-                        ),
-                        KpiStatCard(
-                          label: 'إجمالي حجم الطلبات',
-                          value: JodFormatter.format(totalGmv),
-                          icon: Icons.shopping_bag_rounded,
-                          accentColor: JomlaColors.oceanBlue,
-                          subtitle: '${orders.length} طلب رئيسي',
-                        ),
-                        KpiStatCard(
-                          label: 'إيرادات عمولة المنصة (5%)',
-                          value: JodFormatter.format(totalCommission),
-                          icon: Icons.account_balance_rounded,
-                          accentColor: JomlaColors.success,
-                          subtitle: 'صافي أرباح المنصة',
-                        ),
-                      ];
+    final adminTabBar = TabBar(
+      controller: _tabController,
+      isScrollable: true,
+      tabAlignment: TabAlignment.start,
+      labelColor: JomlaColors.oceanBlue,
+      unselectedLabelColor: JomlaColors.textSecondary,
+      indicatorColor: JomlaColors.oceanBlue,
+      tabs: [
+        const Tab(
+          icon: Icon(Icons.dashboard_customize_outlined),
+          text: 'التحكم والإعدادات',
+        ),
+        Tab(
+          icon: const Icon(Icons.fact_check_outlined),
+          text: 'المستخدمون والتوثيق (${pendingProfiles.length})',
+        ),
+        Tab(
+          icon: const Icon(Icons.campaign_outlined),
+          text: 'الإشعارات والخصومات (${state.discountCoupons.length})',
+        ),
+        Tab(
+          icon: const Icon(Icons.receipt_long_outlined),
+          text: 'الطلبات وكليك (${orders.length})',
+        ),
+        Tab(
+          icon: const Icon(Icons.account_balance_wallet_outlined),
+          text: 'المحافظ والبنك ($pendingWalletCount)',
+        ),
+      ],
+    );
 
-                      if (wide) {
-                        return Row(
-                          children: cards
-                              .map((c) => Expanded(
-                                    child: Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 5),
-                                      child: c,
-                                    ),
-                                  ))
-                              .toList(),
+    return NestedScrollView(
+      headerSliverBuilder: (context, innerBoxIsScrolled) => [
+        SliverToBoxAdapter(
+          child: Container(
+            color: JomlaColors.surface,
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1100),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text(
+                      'لوحة الإدارة العليا — Jomla.jo Super Admin',
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w900,
+                        color: JomlaColors.navyDark,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    LayoutBuilder(
+                      builder: (context, constraints) {
+                        final wide = constraints.maxWidth > 720;
+                        final cards = [
+                          KpiStatCard(
+                            label: 'بانتظار التوثيق',
+                            value: '${pendingProfiles.length} حساب',
+                            icon: Icons.verified_user_outlined,
+                            accentColor: JomlaColors.warning,
+                            subtitle: 'رخص مهن وسجلات تجارية',
+                          ),
+                          KpiStatCard(
+                            label: 'إجمالي حجم الطلبات',
+                            value: JodFormatter.format(totalGmv),
+                            icon: Icons.shopping_bag_rounded,
+                            accentColor: JomlaColors.oceanBlue,
+                            subtitle: '${orders.length} طلب رئيسي',
+                          ),
+                          KpiStatCard(
+                            label: 'إيرادات عمولة المنصة',
+                            value: JodFormatter.format(totalCommission),
+                            icon: Icons.account_balance_rounded,
+                            accentColor: JomlaColors.success,
+                            subtitle: 'صافي أرباح المنصة',
+                          ),
+                        ];
+
+                        if (wide) {
+                          return Row(
+                            children: cards
+                                .map((c) => Expanded(
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 5),
+                                        child: c,
+                                      ),
+                                    ))
+                                .toList(),
+                          );
+                        }
+                        // Mobile-friendly horizontal KPI carousel (doesn't eat screen height!)
+                        return SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: cards
+                                .map((c) => SizedBox(
+                                      width: 230,
+                                      child: Padding(
+                                        padding:
+                                            const EdgeInsets.only(left: 10),
+                                        child: c,
+                                      ),
+                                    ))
+                                .toList(),
+                          ),
                         );
-                      }
-                      return Column(
-                        children: cards
-                            .map((c) => Padding(
-                                  padding: const EdgeInsets.only(bottom: 8),
-                                  child: c,
-                                ))
-                            .toList(),
-                      );
-                    },
-                  ),
-                  const SizedBox(height: 8),
-                  TabBar(
-                    controller: _tabController,
-                    isScrollable: true,
-                    tabAlignment: TabAlignment.start,
-                    labelColor: JomlaColors.oceanBlue,
-                    unselectedLabelColor: JomlaColors.textSecondary,
-                    indicatorColor: JomlaColors.oceanBlue,
-                    tabs: [
-                      const Tab(
-                        icon: Icon(Icons.dashboard_customize_outlined),
-                        text: 'التحكم والإعدادات',
-                      ),
-                      Tab(
-                        icon: const Icon(Icons.fact_check_outlined),
-                        text: 'المستخدمون والتوثيق (${pendingProfiles.length})',
-                      ),
-                      Tab(
-                        icon: const Icon(Icons.campaign_outlined),
-                        text:
-                            'الإشعارات والخصومات (${state.discountCoupons.length})',
-                      ),
-                      Tab(
-                        icon: const Icon(Icons.receipt_long_outlined),
-                        text: 'الطلبات وكليك (${orders.length})',
-                      ),
-                      Tab(
-                        icon: const Icon(Icons.account_balance_wallet_outlined),
-                        text: 'المحافظ والبنك ($pendingWalletCount)',
-                      ),
-                    ],
-                  ),
-                ],
+                      },
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
         ),
-        Expanded(
-          child: TabBarView(
-            controller: _tabController,
-            children: [
+        SliverPersistentHeader(
+          pinned: true,
+          delegate: PinnedTabBarDelegate(adminTabBar),
+        ),
+      ],
+      body: TabBarView(
+        controller: _tabController,
+        children: [
               // Tab 1: Full App Control, Analytics & Product Moderation
               const AdminOverviewAndSettingsTab(),
 
@@ -807,33 +820,31 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                               (cp) => Padding(
                                 padding: const EdgeInsets.only(bottom: 10),
                                 child: JomlaCard(
-                                  child: Row(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
                                     children: [
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            Text(
-                                              '${cp.wholesalerName} — ${JodFormatter.format(cp.amount)}',
-                                              style: const TextStyle(
-                                                fontWeight: FontWeight.w800,
-                                                fontSize: 15,
-                                              ),
-                                            ),
-                                            Text(
-                                              'الطريقة: ${cp.paymentMethod == "card" ? "بطاقة / فيزا" : "تحويل كليك (CliQ)"} • ${cp.statusLabelAr}',
-                                              style: const TextStyle(
-                                                fontSize: 12,
-                                                color:
-                                                    JomlaColors.textSecondary,
-                                              ),
-                                            ),
-                                          ],
+                                      Text(
+                                        '${cp.wholesalerName} — ${JodFormatter.format(cp.amount)}',
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w800,
+                                          fontSize: 15,
                                         ),
                                       ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        'الطريقة: ${cp.paymentMethod == "card" ? "بطاقة / فيزا" : "تحويل كليك (CliQ)"} • ${cp.statusLabelAr}',
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          color: JomlaColors.textSecondary,
+                                        ),
+                                      ),
+                                      if (cp.receiptUrl != null ||
+                                          cp.status == 'pending')
+                                        const SizedBox(height: 8),
                                       Wrap(
                                         spacing: 8,
+                                        runSpacing: 8,
                                         children: [
                                           if (cp.receiptUrl != null)
                                             OutlinedButton.icon(
@@ -918,33 +929,31 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                               (sub) => Padding(
                                 padding: const EdgeInsets.only(bottom: 10),
                                 child: JomlaCard(
-                                  child: Row(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
                                     children: [
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            Text(
-                                              '${sub.userBusinessName} — ${sub.planNameAr} (${sub.cycleLabelAr})',
-                                              style: const TextStyle(
-                                                fontWeight: FontWeight.w800,
-                                                fontSize: 14.5,
-                                              ),
-                                            ),
-                                            Text(
-                                              '${JodFormatter.format(sub.amount)} • ${sub.paymentMethod == "card" ? "فيزا" : "كليك"} • ${sub.statusLabelAr}',
-                                              style: const TextStyle(
-                                                fontSize: 12,
-                                                color:
-                                                    JomlaColors.textSecondary,
-                                              ),
-                                            ),
-                                          ],
+                                      Text(
+                                        '${sub.userBusinessName} — ${sub.planNameAr} (${sub.cycleLabelAr})',
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w800,
+                                          fontSize: 14.5,
                                         ),
                                       ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        '${JodFormatter.format(sub.amount)} • ${sub.paymentMethod == "card" ? "فيزا" : "كليك"} • ${sub.statusLabelAr}',
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          color: JomlaColors.textSecondary,
+                                        ),
+                                      ),
+                                      if (sub.receiptUrl != null ||
+                                          sub.status == 'pending')
+                                        const SizedBox(height: 8),
                                       Wrap(
                                         spacing: 8,
+                                        runSpacing: 8,
                                         children: [
                                           if (sub.receiptUrl != null)
                                             OutlinedButton.icon(
@@ -1012,8 +1021,6 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
               ),
             ],
           ),
-        ),
-      ],
     );
   }
 }

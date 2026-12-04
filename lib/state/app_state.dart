@@ -6,6 +6,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../core/config/supabase_config.dart';
 import '../core/utils/jod_formatter.dart';
 import '../core/utils/security_validator.dart';
+import '../models/ad_banner.dart';
 import '../models/app_settings.dart';
 import '../models/cart_item.dart';
 import '../models/category.dart';
@@ -16,6 +17,7 @@ import '../models/product.dart';
 import '../models/profile.dart';
 import '../models/subscription.dart';
 import '../models/wallet.dart';
+import '../services/live_activity_service.dart';
 import '../services/notification_service.dart';
 import '../services/supabase_service.dart';
 
@@ -25,6 +27,7 @@ class AppState extends ChangeNotifier {
   final SupabaseService _supabase = SupabaseService();
   StreamSubscription<AuthState>? _authSub;
   RealtimeChannel? _notifChannel;
+  RealtimeChannel? _ordersChannel;
   String? _subscribedNotifUserId;
   void Function(AppNotificationModel notification)? onIncomingNotification;
 
@@ -46,6 +49,7 @@ class AppState extends ChangeNotifier {
   List<UserSubscriptionModel> _subscriptions = [];
   List<AppNotificationModel> _notifications = [];
   List<DiscountCouponModel> _discountCoupons = [];
+  List<AdBannerModel> _adBanners = [];
   AppSettingsModel _appSettings = const AppSettingsModel();
 
   // Storefront filters
@@ -112,6 +116,11 @@ class AppState extends ChangeNotifier {
 
   List<DiscountCouponModel> get discountCoupons =>
       List.unmodifiable(_discountCoupons);
+
+  List<AdBannerModel> get allAdBanners => List.unmodifiable(_adBanners);
+
+  List<AdBannerModel> get activeAdBanners =>
+      _adBanners.where((a) => a.isActive).toList();
 
   AppSettingsModel get appSettings => _appSettings;
 
@@ -221,6 +230,20 @@ class AppState extends ChangeNotifier {
 
   List<SubOrderModel> get myWholesalerSubOrders {
     if (_currentProfile == null) return [];
+    if (_currentProfile!.isAdmin) {
+      final byId = <String, SubOrderModel>{};
+      for (final s in _wholesalerSubOrders) {
+        byId[s.id] = s;
+      }
+      for (final o in _orders) {
+        for (final s in o.subOrders) {
+          byId[s.id] = s;
+        }
+      }
+      final list = byId.values.toList()
+        ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      return list;
+    }
     return _wholesalerSubOrders;
   }
 
@@ -230,6 +253,21 @@ class AppState extends ChangeNotifier {
     return _orders
         .where((o) => o.retailerId == _currentProfile!.id)
         .toList();
+  }
+
+  /// Active orders displayed in the live Home progress tracker & Dynamic Island.
+  List<MasterOrderModel> get activeTrackedOrders {
+    if (_currentProfile == null) return [];
+    final mine = _orders
+        .where(
+          (o) =>
+              o.retailerId == _currentProfile!.id &&
+              o.isActiveForTracking &&
+              !(o.paymentMethod == 'card' && o.paymentStatus != 'paid'),
+        )
+        .toList()
+      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    return mine;
   }
 
   /// Initialization — 100% Live Supabase
@@ -284,6 +322,12 @@ class AppState extends ChangeNotifier {
       _appSettings = await _supabase.fetchAppSettings();
     } catch (e) {
       if (kDebugMode) debugPrint('fetchAppSettings error: $e');
+    }
+
+    try {
+      _adBanners = await _supabase.fetchAdBanners();
+    } catch (e) {
+      if (kDebugMode) debugPrint('fetchAdBanners error: $e');
     }
 
     try {
@@ -347,6 +391,8 @@ class AppState extends ChangeNotifier {
         }
         try {
           _orders = await _supabase.fetchOrders();
+          _wholesalerSubOrders = _orders.expand((o) => o.subOrders).toList()
+            ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
         } catch (e) {
           if (kDebugMode) debugPrint('fetchOrders (admin) error: $e');
         }
@@ -430,6 +476,9 @@ class AppState extends ChangeNotifier {
           if (kDebugMode) debugPrint('fetchNotifications error: $e');
         }
         await _ensureNotificationsSubscription(_currentProfile!.id);
+        LiveActivityService.syncActiveOrder(
+          activeTrackedOrders.isNotEmpty ? activeTrackedOrders.first : null,
+        );
       }
     } else {
       _currentProfile = null;
@@ -441,6 +490,7 @@ class AppState extends ChangeNotifier {
       _notifications = [];
       _discountCoupons = [];
       await _stopNotificationsSubscription();
+      await LiveActivityService.endActivity();
     }
   }
 
@@ -466,14 +516,39 @@ class AppState extends ChangeNotifier {
         }
       },
     );
+    _ordersChannel = _supabase.subscribeToUserOrders(
+      userId: userId,
+      onOrdersChanged: () async {
+        try {
+          _orders = await _supabase.fetchOrders();
+          if (_currentProfile?.isAdmin == true) {
+            _wholesalerSubOrders = _orders.expand((o) => o.subOrders).toList()
+              ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+          } else if (_currentProfile?.isWholesaler == true) {
+            _wholesalerSubOrders =
+                await _supabase.fetchWholesalerSubOrders(_currentProfile!.id);
+          }
+          notifyListeners();
+          await LiveActivityService.syncActiveOrder(
+            activeTrackedOrders.isNotEmpty ? activeTrackedOrders.first : null,
+          );
+        } catch (e) {
+          if (kDebugMode) debugPrint('Realtime orders refresh error: $e');
+        }
+      },
+    );
   }
 
   Future<void> _stopNotificationsSubscription() async {
     if (_notifChannel != null) {
       await _supabase.unsubscribeChannel(_notifChannel!);
       _notifChannel = null;
-      _subscribedNotifUserId = null;
     }
+    if (_ordersChannel != null) {
+      await _supabase.unsubscribeChannel(_ordersChannel!);
+      _ordersChannel = null;
+    }
+    _subscribedNotifUserId = null;
   }
 
   // Filters
@@ -937,6 +1012,10 @@ class AppState extends ChangeNotifier {
     double? shippingLat,
     double? shippingLng,
     String? shippingMapsUrl,
+    DateTime? chequeDueDate,
+    String? chequeBankName,
+    String? chequeNumber,
+    String? chequeNotes,
   }) async {
     if (_isLoading || _currentProfile == null || !canProceedToCheckout) {
       return null;
@@ -959,6 +1038,16 @@ class AppState extends ChangeNotifier {
           bytes: receiptBytes,
           isPublicBucket: false,
         );
+      } else if (paymentMethod == 'cheque' &&
+          receiptBytes != null &&
+          receiptFileName != null) {
+        // Optional cheque photo uploaded safely to receipts bucket
+        proofStoragePath = await _supabase.uploadBytes(
+          bucket: 'receipts',
+          fileName: receiptFileName,
+          bytes: receiptBytes,
+          isPublicBucket: false,
+        );
       }
 
       final created = await _supabase.placeSplitOrder(
@@ -973,13 +1062,29 @@ class AppState extends ChangeNotifier {
         shippingLat: shippingLat,
         shippingLng: shippingLng,
         shippingMapsUrl: shippingMapsUrl,
+        chequeDueDate: chequeDueDate,
+        chequeBankName: chequeBankName,
+        chequeNumber: chequeNumber,
+        chequeNotes: chequeNotes,
       );
 
       // For PayTabs MEPS card orders, do NOT clear the cart or confirm the order
       // until payment_status is verified as 'paid' by the payment webhook.
       if (paymentMethod != 'card') {
         _orders.insert(0, created);
+        // Immediately mirror newly created sub-orders into Wholesaler/Admin dashboard
+        for (final sub in created.subOrders.reversed) {
+          if (_currentProfile!.isAdmin ||
+              sub.wholesalerId == _currentProfile!.id) {
+            if (!_wholesalerSubOrders.any((existing) => existing.id == sub.id)) {
+              _wholesalerSubOrders.insert(0, sub);
+            }
+          }
+        }
         clearCart();
+        LiveActivityService.syncActiveOrder(
+          activeTrackedOrders.isNotEmpty ? activeTrackedOrders.first : null,
+        );
       }
       return created;
     } catch (e) {
@@ -1070,7 +1175,18 @@ class AppState extends ChangeNotifier {
     } else {
       _orders[idx] = paidOrder;
     }
+    for (final sub in paidOrder.subOrders.reversed) {
+      if (_currentProfile?.isAdmin == true ||
+          sub.wholesalerId == _currentProfile?.id) {
+        if (!_wholesalerSubOrders.any((existing) => existing.id == sub.id)) {
+          _wholesalerSubOrders.insert(0, sub);
+        }
+      }
+    }
     clearCart();
+    LiveActivityService.syncActiveOrder(
+      activeTrackedOrders.isNotEmpty ? activeTrackedOrders.first : null,
+    );
   }
 
   // Wholesaler Dashboard Actions
@@ -1255,6 +1371,9 @@ class AppState extends ChangeNotifier {
       _orders[idx] = _orders[idx].copyWith(status: status);
     }
     notifyListeners();
+    await LiveActivityService.syncActiveOrder(
+      activeTrackedOrders.isNotEmpty ? activeTrackedOrders.first : null,
+    );
   }
 
   Future<void> confirmOrderPayment(String orderId) async {
@@ -1569,6 +1688,64 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  // ---- Post-Dated Cheque Mutual Agreement Actions ----
+
+  Future<String?> wholesalerRespondCheque({
+    required String orderId,
+    required String action,
+    DateTime? counterDueDate,
+    String? counterNote,
+  }) async {
+    _isLoading = true;
+    notifyListeners();
+    try {
+      await _supabase.wholesalerRespondCheque(
+        orderId: orderId,
+        action: action,
+        counterDueDate: counterDueDate,
+        counterNote: counterNote,
+      );
+      await _loadLiveSupabaseData();
+      return null;
+    } catch (e) {
+      if (kDebugMode) debugPrint('wholesalerRespondCheque error: $e');
+      return SecurityValidator.safeUserError(
+        e,
+        'تعذر تحديث حالة اتفاق الشيك.',
+      );
+    } finally {
+      _isLoading = false;
+      _hasInitialized = true;
+      notifyListeners();
+    }
+  }
+
+  Future<String?> retailerRespondChequeCounter({
+    required String orderId,
+    required bool accept,
+  }) async {
+    _isLoading = true;
+    notifyListeners();
+    try {
+      await _supabase.retailerRespondChequeCounter(
+        orderId: orderId,
+        accept: accept,
+      );
+      await _loadLiveSupabaseData();
+      return null;
+    } catch (e) {
+      if (kDebugMode) debugPrint('retailerRespondChequeCounter error: $e');
+      return SecurityValidator.safeUserError(
+        e,
+        'تعذر تسجيل ردك على تاريخ الشيك المقترح.',
+      );
+    } finally {
+      _isLoading = false;
+      _hasInitialized = true;
+      notifyListeners();
+    }
+  }
+
   // ---- Subscriptions (Activated ONLY after confirmed payment) ----
 
   Future<({String? subId, String? paymentUrl, String? error})>
@@ -1828,6 +2005,83 @@ class AppState extends ChangeNotifier {
     await _supabase.adminToggleCoupon(couponId, isActive);
     await _loadLiveSupabaseData();
     notifyListeners();
+  }
+
+  // ---- Ad Banners (Admin Management) ----
+
+  Future<String?> adminCreateAdBanner({
+    required String title,
+    required String mediaType,
+    Uint8List? mediaBytes,
+    String? mediaFileName,
+    String? externalMediaUrl,
+    String? linkUrl,
+    int durationSeconds = 10,
+    bool isActive = true,
+  }) async {
+    try {
+      String finalUrl = externalMediaUrl?.trim() ?? '';
+      if (mediaBytes != null && mediaFileName != null) {
+        finalUrl = await _supabase.uploadAdMedia(
+          mediaType: mediaType,
+          fileName: mediaFileName,
+          bytes: mediaBytes,
+        );
+      }
+      if (!SecurityValidator.isSafeHttpsUrl(finalUrl)) {
+        return 'يرجى رفع ملف (صورة أو فيديو) أو إدخال رابط HTTPS صالح.';
+      }
+      if (linkUrl != null &&
+          linkUrl.trim().isNotEmpty &&
+          !SecurityValidator.isSafeHttpsUrl(linkUrl.trim())) {
+        return 'رابط الانتقال غير صالح (يجب أن يبدأ بـ https://).';
+      }
+
+      await _supabase.adminCreateAdBanner(
+        title: title,
+        mediaType: mediaType,
+        mediaUrl: finalUrl,
+        linkUrl: linkUrl?.trim().isNotEmpty == true ? linkUrl!.trim() : null,
+        durationSeconds: durationSeconds,
+        isActive: isActive,
+      );
+      _adBanners = await _supabase.fetchAdBanners();
+      notifyListeners();
+      return null;
+    } catch (e) {
+      if (kDebugMode) debugPrint('adminCreateAdBanner error: $e');
+      return SecurityValidator.safeUserError(
+        e,
+        'تعذر إضافة الإعلان. تأكد من تشغيل التحديث الأخير لملف supabase_production_setup.sql.',
+      );
+    }
+  }
+
+  Future<String?> adminToggleAdBanner(String adId, bool isActive) async {
+    try {
+      await _supabase.adminToggleAdBanner(adId, isActive);
+      final idx = _adBanners.indexWhere((a) => a.id == adId);
+      if (idx != -1) {
+        _adBanners[idx] = _adBanners[idx].copyWith(isActive: isActive);
+        notifyListeners();
+      }
+      return null;
+    } catch (e) {
+      if (kDebugMode) debugPrint('adminToggleAdBanner error: $e');
+      return SecurityValidator.safeUserError(e, 'تعذر تحديث حالة الإعلان.');
+    }
+  }
+
+  Future<String?> adminDeleteAdBanner(String adId) async {
+    try {
+      await _supabase.adminDeleteAdBanner(adId);
+      _adBanners.removeWhere((a) => a.id == adId);
+      notifyListeners();
+      return null;
+    } catch (e) {
+      if (kDebugMode) debugPrint('adminDeleteAdBanner error: $e');
+      return SecurityValidator.safeUserError(e, 'تعذر حذف الإعلان.');
+    }
   }
 
   Future<({bool valid, double discountAmount, String message})>

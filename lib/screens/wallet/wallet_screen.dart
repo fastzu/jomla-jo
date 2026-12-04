@@ -360,10 +360,22 @@ class _WalletScreenState extends State<WalletScreen> {
                               Icons.credit_card_rounded,
                             ),
                             _heroStatChip(
-                              'عمولة طلبات الكاش (5%)',
-                              JodFormatter.format(summary.codCommissionOwed),
+                              'عمولة الكاش والشيكات المستحقة',
+                              JodFormatter.format(
+                                JodFormatter.round3(
+                                  summary.codCommissionOwed +
+                                      summary.maturedChequeCommission,
+                                ),
+                              ),
                               Icons.money_rounded,
                             ),
+                            if (summary.deferredChequeCommission > 0)
+                              _heroStatChip(
+                                'عمولات شيكات مؤجّلة (لم تستحق بعد)',
+                                JodFormatter.format(
+                                    summary.deferredChequeCommission),
+                                Icons.event_note_rounded,
+                              ),
                             _heroStatChip(
                               'مسحوبات بنكية (محوّلة/قيد التحويل)',
                               JodFormatter.format(
@@ -456,14 +468,22 @@ class _WalletScreenState extends State<WalletScreen> {
                           const SizedBox(height: 14),
                           DropdownButtonFormField<String>(
                             initialValue: _selectedBank,
+                            isExpanded: true,
                             decoration: const InputDecoration(
                               labelText: 'البنك في الأردن',
-                              prefixIcon: Icon(Icons.account_balance_outlined),
+                              contentPadding: EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 14,
+                              ),
                             ),
                             items: SupabaseConfig.jordanBanks
                                 .map((b) => DropdownMenuItem(
                                       value: b,
-                                      child: Text(b),
+                                      child: Text(
+                                        b,
+                                        overflow: TextOverflow.ellipsis,
+                                        maxLines: 1,
+                                      ),
                                     ))
                                 .toList(),
                             onChanged: (v) {
@@ -497,41 +517,51 @@ class _WalletScreenState extends State<WalletScreen> {
                                     : null,
                           ),
                           const SizedBox(height: 10),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: TextFormField(
-                                  controller: _cliqAliasCtrl,
-                                  decoration: const InputDecoration(
-                                    labelText: 'الاسم المستعار كليك (اختياري)',
-                                    prefixIcon: Icon(Icons.bolt_rounded),
-                                  ),
+                          LayoutBuilder(
+                            builder: (context, c) {
+                              final cliqField = TextFormField(
+                                controller: _cliqAliasCtrl,
+                                decoration: const InputDecoration(
+                                  labelText: 'الاسم المستعار كليك (اختياري)',
+                                  prefixIcon: Icon(Icons.bolt_rounded),
                                 ),
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: TextFormField(
-                                  controller: _withdrawAmountCtrl,
-                                  keyboardType:
-                                      const TextInputType.numberWithOptions(
-                                          decimal: true),
-                                  decoration: const InputDecoration(
-                                    labelText: 'المبلغ للسحب (د.أ)',
-                                    prefixIcon:
-                                        Icon(Icons.attach_money_rounded),
-                                  ),
-                                  validator: (v) {
-                                    final parsed = double.tryParse(
-                                      (v ?? '').trim().replaceAll(',', '.'),
-                                    );
-                                    if (parsed == null || parsed <= 0) {
-                                      return 'مبلغ غير صالح';
-                                    }
-                                    return null;
-                                  },
+                              );
+                              final amountField = TextFormField(
+                                controller: _withdrawAmountCtrl,
+                                keyboardType:
+                                    const TextInputType.numberWithOptions(
+                                        decimal: true),
+                                decoration: const InputDecoration(
+                                  labelText: 'المبلغ للسحب (د.أ)',
+                                  prefixIcon: Icon(Icons.attach_money_rounded),
                                 ),
-                              ),
-                            ],
+                                validator: (v) {
+                                  final parsed = double.tryParse(
+                                    (v ?? '').trim().replaceAll(',', '.'),
+                                  );
+                                  if (parsed == null || parsed <= 0) {
+                                    return 'مبلغ غير صالح';
+                                  }
+                                  return null;
+                                },
+                              );
+                              if (c.maxWidth < 500) {
+                                return Column(
+                                  children: [
+                                    cliqField,
+                                    const SizedBox(height: 10),
+                                    amountField,
+                                  ],
+                                );
+                              }
+                              return Row(
+                                children: [
+                                  Expanded(child: cliqField),
+                                  const SizedBox(width: 10),
+                                  Expanded(child: amountField),
+                                ],
+                              );
+                            },
                           ),
                           const SizedBox(height: 14),
                           ElevatedButton.icon(
@@ -1001,6 +1031,8 @@ class _LedgerRowCard extends StatelessWidget {
     final icon = switch (entry.type) {
       WalletEntryType.electronicEarning => Icons.credit_card_rounded,
       WalletEntryType.codCommissionDeducted => Icons.money_off_rounded,
+      WalletEntryType.chequeCommissionMatured => Icons.receipt_long_rounded,
+      WalletEntryType.chequeCommissionDeferred => Icons.event_note_rounded,
       WalletEntryType.bankPayout => Icons.account_balance_rounded,
       WalletEntryType.commissionSettlement => Icons.verified_rounded,
     };

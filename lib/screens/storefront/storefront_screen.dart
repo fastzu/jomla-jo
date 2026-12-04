@@ -7,6 +7,8 @@ import '../../core/utils/jod_formatter.dart';
 import '../../models/product.dart';
 import '../../models/profile.dart';
 import '../../state/app_state.dart';
+import '../../widgets/active_order_tracker_banner.dart';
+import '../../widgets/ad_banner_carousel.dart';
 import '../../widgets/animated_containers.dart';
 import '../../widgets/price_gate_badge.dart';
 import '../../widgets/product_card.dart';
@@ -17,8 +19,13 @@ import '../wholesaler/wholesaler_profile_screen.dart';
 
 class StorefrontScreen extends StatefulWidget {
   final VoidCallback onOpenCart;
+  final VoidCallback? onOpenOrders;
 
-  const StorefrontScreen({super.key, required this.onOpenCart});
+  const StorefrontScreen({
+    super.key,
+    required this.onOpenCart,
+    this.onOpenOrders,
+  });
 
   @override
   State<StorefrontScreen> createState() => _StorefrontScreenState();
@@ -228,6 +235,25 @@ class _StorefrontScreenState extends State<StorefrontScreen> {
               ),
             ),
           ),
+
+          // Live Order Progress Tracker (Dynamic-Island style on Home when active order exists)
+          if (state.activeTrackedOrders.isNotEmpty)
+            SliverToBoxAdapter(
+              child: ActiveOrderTrackerBanner(
+                orders: state.activeTrackedOrders,
+                onOpenOrders: widget.onOpenOrders,
+              ),
+            ),
+
+          // Admin-Controlled Multi-Slide Ad Banner Carousel (Images & Videos, 10s auto-scroll + manual swipe)
+          if (state.appSettings.adsBannerEnabled &&
+              state.activeAdBanners.isNotEmpty)
+            SliverToBoxAdapter(
+              child: AdBannerCarousel(
+                enabled: state.appSettings.adsBannerEnabled,
+                ads: state.activeAdBanners,
+              ),
+            ),
 
           // Hero Banner
           SliverToBoxAdapter(

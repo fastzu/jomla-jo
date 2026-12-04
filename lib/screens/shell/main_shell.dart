@@ -108,7 +108,17 @@ class _MainShellState extends State<MainShell> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const JomlaLogo(iconSize: 36, wordmarkWidth: 96),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: const JomlaLogo(iconSize: 30, wordmarkWidth: 88),
+                  ),
                   const SizedBox(height: 12),
                   Text(
                     state.isLoggedIn
@@ -243,7 +253,7 @@ class _MainShellState extends State<MainShell> {
                   ),
                   ListTile(
                     leading: const Icon(Icons.shopping_cart_rounded),
-                    title: Text('السلة المقسّمة (${state.cartItemCount})'),
+                    title: Text('السلة (${state.cartItemCount})'),
                     onTap: () {
                       Navigator.pop(context);
                       _goToTab(1);
@@ -686,7 +696,10 @@ class _MainShellState extends State<MainShell> {
     final bool showAdminTab = state.isAdmin;
 
     final screens = <Widget>[
-      StorefrontScreen(onOpenCart: () => _goToTab(1)),
+      StorefrontScreen(
+        onOpenCart: () => _goToTab(1),
+        onOpenOrders: () => _goToTab(2),
+      ),
       CartScreen(onBrowseStore: () => _goToTab(0)),
       const RetailerOrdersScreen(),
       if (showWholesalerTab)
@@ -749,7 +762,7 @@ class _MainShellState extends State<MainShell> {
           child: const Icon(Icons.shopping_cart_outlined),
         ),
         selectedIcon: const Icon(Icons.shopping_cart_rounded),
-        label: const Text('السلة المقسّمة'),
+        label: const Text('السلة'),
       ),
       const NavigationRailDestination(
         icon: Icon(Icons.receipt_long_outlined),

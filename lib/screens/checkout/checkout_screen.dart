@@ -1,3 +1,4 @@
+import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../widgets/jomla_toast.dart';
 import 'package:flutter/services.dart';
@@ -7,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../core/config/supabase_config.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/jod_formatter.dart';
+import '../../models/cart_item.dart';
 import '../../state/app_state.dart';
 import '../../widgets/animated_containers.dart';
 import '../../widgets/map_location_picker.dart';
@@ -42,6 +44,18 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   double _discountAmount = 0.000;
   bool _checkingCoupon = false;
 
+  // Post-Dated Cheque agreement proposal
+  DateTime _chequeDueDate = DateTime.now().add(const Duration(days: 30));
+  String _chequeBank = SupabaseConfig.jordanBanks.first;
+  final _chequeNumberCtrl = TextEditingController();
+  final _chequeNotesCtrl = TextEditingController();
+
+  // Frozen cart snapshot during submission so clearCart() never flashes 0.000 JOD before navigation
+  bool _isSubmitting = false;
+  List<WholesalerCartGroup>? _frozenGroups;
+  double? _frozenSubtotal;
+  int? _frozenTotalPacks;
+
   @override
   void initState() {
     super.initState();
@@ -57,7 +71,22 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     _phoneCtrl.dispose();
     _addressCtrl.dispose();
     _couponCtrl.dispose();
+    _chequeNumberCtrl.dispose();
+    _chequeNotesCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _pickChequeDueDate() async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _chequeDueDate,
+      firstDate: now,
+      lastDate: now.add(const Duration(days: 365)),
+    );
+    if (picked != null && mounted) {
+      setState(() => _chequeDueDate = picked);
+    }
   }
 
   Future<void> _applyCoupon() async {
@@ -109,6 +138,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   }
 
   Future<void> _placeOrder(double shippingFee, bool codAllowed) async {
+    if (_isSubmitting) return;
     if (!_formKey.currentState!.validate()) return;
 
     if (_paymentMethod == 'cod' && !codAllowed) {
@@ -122,6 +152,18 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     }
 
     final state = context.read<AppState>();
+    final snapshotGroups = List<WholesalerCartGroup>.from(state.cartGroups);
+    final snapshotSubtotal = state.cartSubtotal;
+    final snapshotTotalPacks =
+        snapshotGroups.fold<int>(0, (sum, g) => sum + g.totalPacks);
+
+    setState(() {
+      _isSubmitting = true;
+      _frozenGroups = snapshotGroups;
+      _frozenSubtotal = snapshotSubtotal;
+      _frozenTotalPacks = snapshotTotalPacks;
+    });
+
     final createdOrder = await state.submitOrder(
       phone: _phoneCtrl.text.trim(),
       city: _selectedCity,
@@ -134,6 +176,16 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       shippingLat: _pickedLocation?.latitude,
       shippingLng: _pickedLocation?.longitude,
       shippingMapsUrl: _pickedLocation?.googleMapsUrl,
+      chequeDueDate: _paymentMethod == 'cheque' ? _chequeDueDate : null,
+      chequeBankName: _paymentMethod == 'cheque' ? _chequeBank : null,
+      chequeNumber: _paymentMethod == 'cheque' &&
+              _chequeNumberCtrl.text.trim().isNotEmpty
+          ? _chequeNumberCtrl.text.trim()
+          : null,
+      chequeNotes: _paymentMethod == 'cheque' &&
+              _chequeNotesCtrl.text.trim().isNotEmpty
+          ? _chequeNotesCtrl.text.trim()
+          : null,
     );
 
     if (!mounted) return;
@@ -145,6 +197,12 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
           // NEVER confirm an unpaid card order — cancel draft & restore stock
           await state.cancelUnpaidOrder(createdOrder.id);
           if (!mounted) return;
+          setState(() {
+            _isSubmitting = false;
+            _frozenGroups = null;
+            _frozenSubtotal = null;
+            _frozenTotalPacks = null;
+          });
           JomlaToast.show(context, state.statusMessage ??
                     'تعذر فتح بوابة الدفع PayTabs MEPS ولم يتم تأكيد الطلب.', type: JomlaToastType.error, duration: const Duration(seconds: 6));
           return;
@@ -174,6 +232,12 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         ),
       );
     } else {
+      setState(() {
+        _isSubmitting = false;
+        _frozenGroups = null;
+        _frozenSubtotal = null;
+        _frozenTotalPacks = null;
+      });
       JomlaToast.show(context, state.statusMessage ?? 'تعذر إتمام الطلب', type: JomlaToastType.error, duration: const Duration(seconds: 6));
     }
   }
@@ -181,20 +245,25 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
-    final groups = state.cartGroups;
-    final totalPacks =
-        groups.fold<int>(0, (sum, g) => sum + g.totalPacks);
+    final groups =
+        _isSubmitting && _frozenGroups != null ? _frozenGroups! : state.cartGroups;
+    final totalPacks = _isSubmitting && _frozenTotalPacks != null
+        ? _frozenTotalPacks!
+        : groups.fold<int>(0, (sum, g) => sum + g.totalPacks);
     final shippingFee = SupabaseConfig.calculateShippingFee(
       deliveryMethod: _deliveryMethod,
       governorate: _selectedCity,
       totalPacks: totalPacks,
     );
-    final goodsSubtotal = state.cartSubtotal;
+    final goodsSubtotal = _isSubmitting && _frozenSubtotal != null
+        ? _frozenSubtotal!
+        : state.cartSubtotal;
     final grandTotal = JodFormatter.round3(
       (goodsSubtotal + shippingFee - _discountAmount)
           .clamp(0.0, double.infinity),
     );
     final codAllowed = grandTotal < state.appSettings.codMaxAmount;
+    final busy = _isSubmitting || state.isLoading;
 
     if (!codAllowed && _paymentMethod == 'cod') {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -598,6 +667,146 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                     ),
                     const SizedBox(height: 10),
 
+                    // Post-Dated Cheque (Mutual Agreement between Retailer & Wholesaler)
+                    _PaymentOptionCard(
+                      selected: _paymentMethod == 'cheque',
+                      enabled: true,
+                      title: 'شيك بنكي مؤجّل (باتفاق التاجر والعميل)',
+                      subtitle:
+                          'اقترح تاريخ استحقاق الشيك والبنك — يبدأ التجهيز فور موافقة التاجر وتُخصم العمولة بتاريخ الاستحقاق',
+                      icon: Icons.fact_check_rounded,
+                      onTap: () => setState(() => _paymentMethod = 'cheque'),
+                      expandedContent: _paymentMethod == 'cheque'
+                          ? Container(
+                              margin: const EdgeInsets.only(top: 12),
+                              padding: const EdgeInsets.all(14),
+                              decoration: BoxDecoration(
+                                color: JomlaColors.iceTint,
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  const Text(
+                                    'تفاصيل اتفاق الشيك المقترح للتاجر:',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 13.5,
+                                      color: JomlaColors.navyDark,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Wrap(
+                                    spacing: 6,
+                                    runSpacing: 6,
+                                    children: [
+                                      for (final days in [15, 30, 60, 90])
+                                        ChoiceChip(
+                                          label: Text('بعد $days يوم'),
+                                          selected: _chequeDueDate
+                                                  .difference(DateTime.now())
+                                                  .inDays ==
+                                              days,
+                                          onSelected: (_) => setState(() {
+                                            _chequeDueDate = DateTime.now()
+                                                .add(Duration(days: days));
+                                          }),
+                                        ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 10),
+                                  OutlinedButton.icon(
+                                    onPressed: _pickChequeDueDate,
+                                    style: OutlinedButton.styleFrom(
+                                      backgroundColor: Colors.white,
+                                    ),
+                                    icon: const Icon(Icons.event_rounded,
+                                        size: 18),
+                                    label: Text(
+                                      'تاريخ استحقاق الشيك: ${DateFormat('yyyy-MM-dd').format(_chequeDueDate)} (تغيير)',
+                                    ),
+                                  ),
+                                  const SizedBox(height: 10),
+                                  DropdownButtonFormField<String>(
+                                    initialValue: _chequeBank,
+                                    isExpanded: true,
+                                    decoration: const InputDecoration(
+                                      labelText: 'البنك المسحوب عليه الشيك',
+                                      filled: true,
+                                      fillColor: Colors.white,
+                                      contentPadding: EdgeInsets.symmetric(
+                                        horizontal: 12,
+                                        vertical: 12,
+                                      ),
+                                    ),
+                                    items: SupabaseConfig.jordanBanks
+                                        .map((b) => DropdownMenuItem(
+                                              value: b,
+                                              child: Text(
+                                                b,
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ))
+                                        .toList(),
+                                    onChanged: (v) {
+                                      if (v != null) {
+                                        setState(() => _chequeBank = v);
+                                      }
+                                    },
+                                  ),
+                                  const SizedBox(height: 10),
+                                  TextField(
+                                    controller: _chequeNumberCtrl,
+                                    decoration: const InputDecoration(
+                                      labelText: 'رقم الشيك (اختياري الآن)',
+                                      filled: true,
+                                      fillColor: Colors.white,
+                                      isDense: true,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 10),
+                                  TextField(
+                                    controller: _chequeNotesCtrl,
+                                    maxLines: 2,
+                                    decoration: const InputDecoration(
+                                      labelText: 'ملاحظات الاتفاق للتاجر (اختياري)',
+                                      hintText:
+                                          'مثال: شيك باسم المستودع يُسلّم عند الاستلام',
+                                      filled: true,
+                                      fillColor: Colors.white,
+                                      isDense: true,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 10),
+                                  OutlinedButton.icon(
+                                    onPressed: _pickReceipt,
+                                    style: OutlinedButton.styleFrom(
+                                      backgroundColor: Colors.white,
+                                    ),
+                                    icon: const Icon(Icons.camera_alt_outlined,
+                                        size: 18),
+                                    label: Text(
+                                      _receiptBytes == null
+                                          ? 'إرفاق صورة الشيك (اختياري)'
+                                          : 'تم إرفاق صورة الشيك ✓ (تغيير)',
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  const Text(
+                                    'ملاحظة: يُرسل هذا العرض للتاجر للموافقة أو اقتراح تاريخ استحقاق بديل، ولا تُخصم عمولة المنصة إلا عند حلول تاريخ استحقاق الشيك المتفق عليه.',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      color: JomlaColors.textSecondary,
+                                      height: 1.4,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            )
+                          : null,
+                    ),
+                    const SizedBox(height: 10),
+
                     // Digital Wallets (Apple Pay / Google Pay) — rendered ONLY when enabled via env flags
                     // to comply with Apple App Store Guideline 2.1 (no broken/disabled placeholder buttons).
                     if (SupabaseConfig.enableApplePay ||
@@ -803,14 +1012,17 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                           SizedBox(
                             height: 52,
                             child: ElevatedButton.icon(
-                              onPressed: state.isLoading
+                              onPressed: busy
                                   ? null
                                   : () => _placeOrder(shippingFee, codAllowed),
                               style: ElevatedButton.styleFrom(
                                 backgroundColor: JomlaColors.skyBlue,
                                 foregroundColor: JomlaColors.navyDark,
+                                disabledBackgroundColor:
+                                    JomlaColors.skyBlue.withValues(alpha: 0.78),
+                                disabledForegroundColor: JomlaColors.navyDark,
                               ),
-                              icon: state.isLoading
+                              icon: busy
                                   ? const SizedBox(
                                       width: 20,
                                       height: 20,
@@ -825,12 +1037,19 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                                           : Icons.check_circle_rounded,
                                     ),
                               label: Text(
-                                _paymentMethod == 'card'
-                                    ? 'الانتقال لبوابة الدفع الآمنة (MEPS)'
-                                    : _paymentMethod == 'cliq'
-                                        ? 'إرسال الطلب وإيصال كليك للمراجعة'
-                                        : 'تأكيد وإرسال طلب الجملة',
-                                style: const TextStyle(fontSize: 16),
+                                busy
+                                    ? 'جاري تأكيد وإرسال الطلب...'
+                                    : _paymentMethod == 'card'
+                                        ? 'الانتقال لبوابة الدفع الآمنة (MEPS)'
+                                        : _paymentMethod == 'cliq'
+                                            ? 'إرسال الطلب وإيصال كليك للمراجعة'
+                                            : _paymentMethod == 'cheque'
+                                                ? 'إرسال عرض الدفع بالشيك لموافقة التاجر'
+                                                : 'تأكيد وإرسال طلب الجملة',
+                                style: const TextStyle(
+                                  fontSize: 15.5,
+                                  fontWeight: FontWeight.w800,
+                                ),
                               ),
                             ),
                           ),

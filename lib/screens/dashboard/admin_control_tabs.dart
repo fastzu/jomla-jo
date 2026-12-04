@@ -1,3 +1,6 @@
+import 'dart:typed_data';
+import 'package:file_picker/file_picker.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
@@ -24,6 +27,7 @@ class _AdminOverviewAndSettingsTabState
   late bool _maintenanceMode;
   late bool _announcementEnabled;
   late bool _allowNewRegistrations;
+  late bool _adsBannerEnabled;
   late TextEditingController _bannerCtrl;
   late TextEditingController _commRateCtrl;
   late TextEditingController _codMaxCtrl;
@@ -32,6 +36,16 @@ class _AdminOverviewAndSettingsTabState
   final _prodSearchCtrl = TextEditingController();
   bool _saving = false;
 
+  // Ad Banner Composer state
+  final _adTitleCtrl = TextEditingController();
+  final _adMediaUrlCtrl = TextEditingController();
+  final _adLinkUrlCtrl = TextEditingController();
+  final _adDurationCtrl = TextEditingController(text: '10');
+  String _adMediaType = 'image'; // 'image' | 'video'
+  Uint8List? _adPickedBytes;
+  String? _adPickedFileName;
+  bool _creatingAd = false;
+
   @override
   void initState() {
     super.initState();
@@ -39,6 +53,7 @@ class _AdminOverviewAndSettingsTabState
     _maintenanceMode = s.maintenanceMode;
     _announcementEnabled = s.announcementEnabled;
     _allowNewRegistrations = s.allowNewRegistrations;
+    _adsBannerEnabled = s.adsBannerEnabled;
     _bannerCtrl = TextEditingController(text: s.announcementBanner);
     _commRateCtrl = TextEditingController(
       text: (s.defaultCommissionRate * 100).toStringAsFixed(1),
@@ -62,7 +77,81 @@ class _AdminOverviewAndSettingsTabState
     _shipAmmanCtrl.dispose();
     _shipGovCtrl.dispose();
     _prodSearchCtrl.dispose();
+    _adTitleCtrl.dispose();
+    _adMediaUrlCtrl.dispose();
+    _adLinkUrlCtrl.dispose();
+    _adDurationCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _pickAdFile() async {
+    if (_adMediaType == 'video') {
+      final res = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['mp4', 'mov', 'webm', 'm4v'],
+        withData: true,
+      );
+      if (res == null || res.files.isEmpty) return;
+      final f = res.files.first;
+      if (f.bytes == null) {
+        if (!mounted) return;
+        JomlaToast.error(context, 'تعذر قراءة ملف الفيديو المختار.');
+        return;
+      }
+      setState(() {
+        _adPickedBytes = f.bytes;
+        _adPickedFileName = f.name;
+      });
+    } else {
+      final picker = ImagePicker();
+      final img = await picker.pickImage(
+        source: ImageSource.gallery,
+        imageQuality: 88,
+      );
+      if (img == null) return;
+      final bytes = await img.readAsBytes();
+      setState(() {
+        _adPickedBytes = bytes;
+        _adPickedFileName = img.name.isNotEmpty ? img.name : 'ad_banner.jpg';
+      });
+    }
+  }
+
+  Future<void> _createAdBanner() async {
+    if (_adPickedBytes == null && _adMediaUrlCtrl.text.trim().isEmpty) {
+      JomlaToast.warning(
+        context,
+        'يرجى رفع ${_adMediaType == "video" ? "فيديو" : "صورة"} أو لصق رابط HTTPS مباشر.',
+      );
+      return;
+    }
+    setState(() => _creatingAd = true);
+    final duration = int.tryParse(_adDurationCtrl.text.trim()) ?? 10;
+    final err = await context.read<AppState>().adminCreateAdBanner(
+          title: _adTitleCtrl.text.trim(),
+          mediaType: _adMediaType,
+          mediaBytes: _adPickedBytes,
+          mediaFileName: _adPickedFileName,
+          externalMediaUrl: _adMediaUrlCtrl.text.trim(),
+          linkUrl: _adLinkUrlCtrl.text.trim(),
+          durationSeconds: duration.clamp(3, 60),
+          isActive: true,
+        );
+    if (!mounted) return;
+    setState(() => _creatingAd = false);
+    if (err == null) {
+      _adTitleCtrl.clear();
+      _adMediaUrlCtrl.clear();
+      _adLinkUrlCtrl.clear();
+      _adDurationCtrl.text = '10';
+      setState(() {
+        _adPickedBytes = null;
+        _adPickedFileName = null;
+      });
+      JomlaToast.success(context, 'تمت إضافة الإعلان ونشره في شريط الإعلانات ✓');
+    } else {
+      JomlaToast.error(context, err);
+    }
   }
 
   Future<void> _saveSettings() async {
@@ -77,6 +166,7 @@ class _AdminOverviewAndSettingsTabState
       shippingAmman: double.tryParse(_shipAmmanCtrl.text.trim()) ?? 3.000,
       shippingGovernorates: double.tryParse(_shipGovCtrl.text.trim()) ?? 5.000,
       allowNewRegistrations: _allowNewRegistrations,
+      adsBannerEnabled: _adsBannerEnabled,
     );
     final err = await context.read<AppState>().adminUpdateAppSettings(updated);
     if (!mounted) return;
@@ -290,6 +380,291 @@ class _AdminOverviewAndSettingsTabState
                             : const Icon(Icons.save_rounded),
                         label: const Text('حفظ وتطبيق إعدادات التطبيق فوراً'),
                       ),
+                    ],
+                  ),
+                ),
+
+                const SizedBox(height: 20),
+
+                // Ad Banners Manager (Multiple Images & Videos + Show/Hide + 10s Auto-Scroll)
+                JomlaCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const Row(
+                        children: [
+                          Icon(Icons.view_carousel_rounded,
+                              color: JomlaColors.oceanBlue),
+                          SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'إدارة شريط الإعلانات (Ad Banners — صور وفيديو)',
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w900,
+                                color: JomlaColors.navyDark,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const Divider(height: 20),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text(
+                          'إظهار شريط الإعلانات في أعلى الصفحة الرئيسية',
+                          style: TextStyle(fontWeight: FontWeight.w800),
+                        ),
+                        subtitle: const Text(
+                          'عند الإيقاف يختفي شريط الإعلانات بالكامل، وعند التفعيل يتنقل تلقائياً كل 10 ثواني مع إمكانية التمرير اليدوي',
+                          style: TextStyle(fontSize: 12),
+                        ),
+                        value: _adsBannerEnabled,
+                        onChanged: (v) async {
+                          setState(() => _adsBannerEnabled = v);
+                          await _saveSettings();
+                        },
+                      ),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          ChoiceChip(
+                            label: const Text('إعلان صورة (JPG/PNG/WebP)'),
+                            selected: _adMediaType == 'image',
+                            onSelected: (_) => setState(() {
+                              _adMediaType = 'image';
+                              _adPickedBytes = null;
+                              _adPickedFileName = null;
+                            }),
+                          ),
+                          ChoiceChip(
+                            label: const Text('إعلان فيديو (MP4/MOV/WebM)'),
+                            selected: _adMediaType == 'video',
+                            onSelected: (_) => setState(() {
+                              _adMediaType = 'video';
+                              _adPickedBytes = null;
+                              _adPickedFileName = null;
+                            }),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      Wrap(
+                        spacing: 10,
+                        runSpacing: 10,
+                        children: [
+                          ElevatedButton.icon(
+                            onPressed: _pickAdFile,
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: JomlaColors.navyDark,
+                            ),
+                            icon: Icon(
+                              _adMediaType == 'video'
+                                  ? Icons.video_file_rounded
+                                  : Icons.add_photo_alternate_rounded,
+                            ),
+                            label: Text(
+                              _adPickedFileName != null
+                                  ? 'تم اختيار: $_adPickedFileName ✓'
+                                  : (_adMediaType == 'video'
+                                      ? 'رفع فيديو من الجهاز (حتى 35MB)'
+                                      : 'رفع صورة من الجهاز'),
+                            ),
+                          ),
+                          if (_adPickedBytes != null)
+                            TextButton.icon(
+                              onPressed: () => setState(() {
+                                _adPickedBytes = null;
+                                _adPickedFileName = null;
+                              }),
+                              icon: const Icon(Icons.close_rounded,
+                                  color: JomlaColors.danger),
+                              label: const Text('إلغاء الملف',
+                                  style: TextStyle(color: JomlaColors.danger)),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: _adMediaUrlCtrl,
+                        decoration: InputDecoration(
+                          isDense: true,
+                          labelText: _adMediaType == 'video'
+                              ? 'أو رابط الفيديو المباشر (HTTPS — اختياري إذا رفعت ملفاً)'
+                              : 'أو رابط الصورة المباشر (HTTPS — اختياري إذا رفعت ملفاً)',
+                          prefixIcon: const Icon(Icons.link_rounded),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 10,
+                        runSpacing: 10,
+                        children: [
+                          SizedBox(
+                            width: 280,
+                            child: TextField(
+                              controller: _adTitleCtrl,
+                              decoration: const InputDecoration(
+                                isDense: true,
+                                labelText: 'عنوان الإعلان (اختياري)',
+                                hintText: 'مثال: عروض الصيف للمستودعات',
+                              ),
+                            ),
+                          ),
+                          SizedBox(
+                            width: 260,
+                            child: TextField(
+                              controller: _adLinkUrlCtrl,
+                              decoration: const InputDecoration(
+                                isDense: true,
+                                labelText: 'رابط عند الضغط (اختياري https://)',
+                              ),
+                            ),
+                          ),
+                          SizedBox(
+                            width: 150,
+                            child: TextField(
+                              controller: _adDurationCtrl,
+                              keyboardType: TextInputType.number,
+                              decoration: const InputDecoration(
+                                isDense: true,
+                                labelText: 'المدة (بالثواني)',
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      ElevatedButton.icon(
+                        onPressed: _creatingAd ? null : _createAdBanner,
+                        icon: _creatingAd
+                            ? const SizedBox(
+                                width: 17,
+                                height: 17,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Icon(Icons.add_circle_outline_rounded),
+                        label: const Text('إضافة الإعلان إلى الشريط'),
+                      ),
+                      const SizedBox(height: 14),
+                      if (state.allAdBanners.isEmpty)
+                        const Text(
+                          'لا توجد إعلانات مضافة حالياً. أضف إعلاناً (صورة أو فيديو) ليظهر تلقائياً في أعلى الرئيسية.',
+                          style: TextStyle(
+                            color: JomlaColors.textSecondary,
+                            fontSize: 12.5,
+                          ),
+                        )
+                      else ...[
+                        Text(
+                          'الإعلانات المضافة (${state.allAdBanners.length} — نشط: ${state.activeAdBanners.length})',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 13.5,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        ...state.allAdBanners.map(
+                          (ad) => Container(
+                            margin: const EdgeInsets.only(bottom: 8),
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              color: JomlaColors.iceTint,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: ad.isActive
+                                    ? JomlaColors.oceanBlue
+                                        .withValues(alpha: 0.35)
+                                    : JomlaColors.border,
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                CircleAvatar(
+                                  backgroundColor: ad.isVideo
+                                      ? JomlaColors.navyDark
+                                      : JomlaColors.oceanBlue,
+                                  child: Icon(
+                                    ad.isVideo
+                                        ? Icons.play_arrow_rounded
+                                        : Icons.image_rounded,
+                                    color: Colors.white,
+                                    size: 20,
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        ad.title.isNotEmpty
+                                            ? ad.title
+                                            : (ad.isVideo
+                                                ? 'إعلان فيديو'
+                                                : 'إعلان صورة'),
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w800,
+                                          fontSize: 13.5,
+                                        ),
+                                      ),
+                                      Text(
+                                        '${ad.isVideo ? "فيديو" : "صورة"} • ${ad.durationSeconds} ثواني • ${ad.isActive ? "ظاهر للجميع ✓" : "مخفي"}',
+                                        style: const TextStyle(
+                                          fontSize: 11.5,
+                                          color: JomlaColors.textSecondary,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                Switch(
+                                  value: ad.isActive,
+                                  onChanged: (v) async {
+                                    final err = await state.adminToggleAdBanner(
+                                        ad.id, v);
+                                    if (!context.mounted) return;
+                                    if (err != null) {
+                                      JomlaToast.error(context, err);
+                                    } else {
+                                      JomlaToast.info(
+                                        context,
+                                        v
+                                            ? 'تم إظهار الإعلان في الرئيسية ✓'
+                                            : 'تم إخفاء الإعلان',
+                                      );
+                                    }
+                                  },
+                                ),
+                                IconButton(
+                                  tooltip: 'حذف الإعلان',
+                                  icon: const Icon(
+                                    Icons.delete_outline_rounded,
+                                    color: JomlaColors.danger,
+                                  ),
+                                  onPressed: () async {
+                                    final err =
+                                        await state.adminDeleteAdBanner(ad.id);
+                                    if (!context.mounted) return;
+                                    if (err != null) {
+                                      JomlaToast.error(context, err);
+                                    } else {
+                                      JomlaToast.success(
+                                          context, 'تم حذف الإعلان بنجاح.');
+                                    }
+                                  },
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),
