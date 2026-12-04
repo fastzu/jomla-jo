@@ -51,10 +51,11 @@ class JomlaCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final container = AnimatedContainer(
+    final content = Padding(padding: padding, child: child);
+
+    return AnimatedContainer(
       duration: const Duration(milliseconds: 220),
       decoration: BoxDecoration(
-        color: color ?? JomlaColors.surface,
         borderRadius: BorderRadius.circular(18),
         border: border ?? Border.all(color: JomlaColors.border),
         boxShadow: [
@@ -65,17 +66,17 @@ class JomlaCard extends StatelessWidget {
           ),
         ],
       ),
-      child: Padding(padding: padding, child: child),
-    );
-
-    if (onTap == null) return container;
-    return Material(
-      color: Colors.transparent,
-      borderRadius: BorderRadius.circular(18),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(18),
-        child: container,
+      child: Material(
+        color: color ?? JomlaColors.surface,
+        borderRadius: BorderRadius.circular(17),
+        clipBehavior: Clip.antiAlias,
+        child: onTap == null
+            ? content
+            : InkWell(
+                onTap: onTap,
+                borderRadius: BorderRadius.circular(17),
+                child: content,
+              ),
       ),
     );
   }

@@ -6,10 +6,12 @@ import 'package:video_player/video_player.dart';
 import '../core/theme/app_theme.dart';
 import '../core/utils/security_validator.dart';
 import '../models/ad_banner.dart';
+import '../services/windows_video_init.dart';
 
 /// Multi-slide Image & Video Ad Banner Carousel:
 /// - Completely hidden (`SizedBox.shrink()`) when disabled or empty.
-/// - Auto-advances every `ad.durationSeconds` (default 10s) with a smooth top progress bar.
+/// - Auto-advances every `ad.durationSeconds` (default 10s) using a lightweight
+///   `ValueNotifier` so ONLY the tiny 3.5px progress bar repaints (zero UI lag!).
 /// - Supports manual swipe (mobile/touch) AND arrow navigation (web/desktop), resetting the timer on manual change.
 class AdBannerCarousel extends StatefulWidget {
   final bool enabled;
@@ -27,6 +29,7 @@ class AdBannerCarousel extends StatefulWidget {
 
 class _AdBannerCarouselState extends State<AdBannerCarousel> {
   final PageController _pageController = PageController();
+  final ValueNotifier<double> _progressNotifier = ValueNotifier<double>(0.0);
   Timer? _tickTimer;
   int _currentIndex = 0;
   double _elapsedMs = 0;
@@ -57,6 +60,7 @@ class _AdBannerCarouselState extends State<AdBannerCarousel> {
   @override
   void dispose() {
     _tickTimer?.cancel();
+    _progressNotifier.dispose();
     _pageController.dispose();
     super.dispose();
   }
@@ -64,6 +68,7 @@ class _AdBannerCarouselState extends State<AdBannerCarousel> {
   void _restartAutoScrollTimer() {
     _tickTimer?.cancel();
     _elapsedMs = 0;
+    _progressNotifier.value = widget.ads.length <= 1 ? 1.0 : 0.0;
     if (!widget.enabled || widget.ads.length <= 1) return;
 
     _tickTimer = Timer.periodic(
@@ -73,11 +78,10 @@ class _AdBannerCarouselState extends State<AdBannerCarousel> {
         final safeIdx = _currentIndex.clamp(0, widget.ads.length - 1);
         final durationMs =
             (widget.ads[safeIdx].durationSeconds.clamp(3, 60)) * 1000.0;
-        setState(() {
-          _elapsedMs += _tickMs;
-        });
+        _elapsedMs += _tickMs;
         if (_elapsedMs >= durationMs) {
           _elapsedMs = 0;
+          _progressNotifier.value = 0.0;
           final nextPage = (safeIdx + 1) % widget.ads.length;
           if (_pageController.hasClients) {
             _pageController.animateToPage(
@@ -86,6 +90,9 @@ class _AdBannerCarouselState extends State<AdBannerCarousel> {
               curve: Curves.easeOutCubic,
             );
           }
+        } else {
+          // Only notifies the tiny top progress bar — zero full-widget rebuilds!
+          _progressNotifier.value = (_elapsedMs / durationMs).clamp(0.0, 1.0);
         }
       },
     );
@@ -93,9 +100,10 @@ class _AdBannerCarouselState extends State<AdBannerCarousel> {
 
   void _goToPage(int target) {
     if (widget.ads.isEmpty || !_pageController.hasClients) return;
-    final wrapped = (target % widget.ads.length + widget.ads.length) %
-        widget.ads.length;
-    setState(() => _elapsedMs = 0);
+    final wrapped =
+        (target % widget.ads.length + widget.ads.length) % widget.ads.length;
+    _elapsedMs = 0;
+    _progressNotifier.value = 0.0;
     _pageController.animateToPage(
       wrapped,
       duration: const Duration(milliseconds: 360),
@@ -120,10 +128,6 @@ class _AdBannerCarouselState extends State<AdBannerCarousel> {
     final ads = widget.ads;
     final safeIdx = _currentIndex.clamp(0, ads.length - 1);
     final currentAd = ads[safeIdx];
-    final totalMs = (currentAd.durationSeconds.clamp(3, 60)) * 1000.0;
-    final progress = ads.length <= 1
-        ? 1.0
-        : (_elapsedMs / totalMs).clamp(0.0, 1.0);
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -151,9 +155,10 @@ class _AdBannerCarouselState extends State<AdBannerCarousel> {
                         controller: _pageController,
                         itemCount: ads.length,
                         onPageChanged: (index) {
+                          _elapsedMs = 0;
+                          _progressNotifier.value = 0.0;
                           setState(() {
                             _currentIndex = index;
-                            _elapsedMs = 0;
                           });
                         },
                         itemBuilder: (context, index) {
@@ -171,43 +176,46 @@ class _AdBannerCarouselState extends State<AdBannerCarousel> {
                         },
                       ),
 
-                      // Top subtle progress bars (Instagram/Story style) for multi-ad 10s auto-scroll
+                      // Top subtle progress bars (rebuilds ONLY this bar via ValueListenableBuilder)
                       if (ads.length > 1)
                         Positioned(
                           top: 10,
                           left: 14,
                           right: 14,
-                          child: Row(
-                            children: List.generate(ads.length, (i) {
-                              final barValue = i < safeIdx
-                                  ? 1.0
-                                  : i == safeIdx
-                                      ? progress
-                                      : 0.0;
-                              return Expanded(
-                                child: Padding(
-                                  padding:
-                                      const EdgeInsets.symmetric(horizontal: 2.5),
-                                  child: ClipRRect(
-                                    borderRadius: BorderRadius.circular(999),
-                                    child: LinearProgressIndicator(
-                                      value: barValue,
-                                      minHeight: 3.5,
-                                      backgroundColor:
-                                          Colors.white.withValues(alpha: 0.32),
-                                      valueColor:
-                                          const AlwaysStoppedAnimation<Color>(
-                                        Colors.white,
+                          child: ValueListenableBuilder<double>(
+                            valueListenable: _progressNotifier,
+                            builder: (_, progress, _) => Row(
+                              children: List.generate(ads.length, (i) {
+                                final barValue = i < safeIdx
+                                    ? 1.0
+                                    : i == safeIdx
+                                        ? progress
+                                        : 0.0;
+                                return Expanded(
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 2.5),
+                                    child: ClipRRect(
+                                      borderRadius: BorderRadius.circular(999),
+                                      child: LinearProgressIndicator(
+                                        value: barValue,
+                                        minHeight: 3.5,
+                                        backgroundColor:
+                                            Colors.white.withValues(alpha: 0.32),
+                                        valueColor:
+                                            const AlwaysStoppedAnimation<Color>(
+                                          Colors.white,
+                                        ),
                                       ),
                                     ),
                                   ),
-                                ),
-                              );
-                            }),
+                                );
+                              }),
+                            ),
                           ),
                         ),
 
-                      // "إعلان" badge + remaining seconds pill
+                      // "إعلان" badge
                       Positioned(
                         top: ads.length > 1 ? 20 : 12,
                         right: 12,
@@ -451,9 +459,10 @@ class _AdSlideContentState extends State<_AdSlideContent> {
 
   Future<void> _initVideo() async {
     try {
+      ensureWindowsVideoPlayerRegistered();
       final uri = Uri.tryParse(widget.ad.mediaUrl);
       if (uri == null) {
-        setState(() => _videoError = true);
+        if (mounted) setState(() => _videoError = true);
         return;
       }
       final ctrl = VideoPlayerController.networkUrl(
@@ -528,24 +537,49 @@ class _AdSlideContentState extends State<_AdSlideContent> {
                     fontSize: 15,
                   ),
                 ),
-                const SizedBox(height: 6),
-                OutlinedButton.icon(
-                  onPressed: () {
-                    if (SecurityValidator.isSafeHttpsUrl(widget.ad.mediaUrl)) {
-                      launchUrl(
-                        Uri.parse(widget.ad.mediaUrl),
-                        mode: LaunchMode.externalApplication,
-                      );
-                    }
-                  },
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: Colors.white,
-                    side: BorderSide(
-                      color: Colors.white.withValues(alpha: 0.6),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: () {
+                        setState(() {
+                          _videoError = false;
+                          _videoReady = false;
+                        });
+                        _videoController?.dispose();
+                        _videoController = null;
+                        _initVideo();
+                      },
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.white,
+                        side: BorderSide(
+                          color: Colors.white.withValues(alpha: 0.6),
+                        ),
+                      ),
+                      icon: const Icon(Icons.refresh_rounded, size: 16),
+                      label: const Text('إعادة المحاولة'),
                     ),
-                  ),
-                  icon: const Icon(Icons.open_in_new_rounded, size: 16),
-                  label: const Text('تشغيل الفيديو'),
+                    OutlinedButton.icon(
+                      onPressed: () {
+                        if (SecurityValidator.isSafeHttpsUrl(
+                            widget.ad.mediaUrl)) {
+                          launchUrl(
+                            Uri.parse(widget.ad.mediaUrl),
+                            mode: LaunchMode.externalApplication,
+                          );
+                        }
+                      },
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.white,
+                        side: BorderSide(
+                          color: Colors.white.withValues(alpha: 0.6),
+                        ),
+                      ),
+                      icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                      label: const Text('فتح خارجياً'),
+                    ),
+                  ],
                 ),
               ],
             ),

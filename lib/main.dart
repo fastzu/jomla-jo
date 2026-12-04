@@ -7,10 +7,12 @@ import 'core/config/supabase_config.dart';
 import 'core/theme/app_theme.dart';
 import 'screens/shell/main_shell.dart';
 import 'screens/splash/splash_screen.dart';
+import 'services/windows_video_init.dart';
 import 'state/app_state.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  ensureWindowsVideoPlayerRegistered();
 
   if (SupabaseConfig.isConfigured) {
     try {
