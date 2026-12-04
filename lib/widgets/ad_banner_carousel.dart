@@ -1,12 +1,10 @@
 import 'dart:async';
-import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
-import 'package:video_player/video_player.dart';
 import '../core/theme/app_theme.dart';
 import '../core/utils/security_validator.dart';
 import '../models/ad_banner.dart';
-import '../services/windows_video_init.dart';
+import 'ad_video_player.dart';
 
 /// Multi-slide Image & Video Ad Banner Carousel:
 /// - Completely hidden (`SizedBox.shrink()`) when disabled or empty.
@@ -409,7 +407,7 @@ class _NavArrowButton extends StatelessWidget {
   }
 }
 
-class _AdSlideContent extends StatefulWidget {
+class _AdSlideContent extends StatelessWidget {
   final AdBannerModel ad;
   final bool isActiveSlide;
 
@@ -420,250 +418,18 @@ class _AdSlideContent extends StatefulWidget {
   });
 
   @override
-  State<_AdSlideContent> createState() => _AdSlideContentState();
-}
-
-class _AdSlideContentState extends State<_AdSlideContent> {
-  VideoPlayerController? _videoController;
-  bool _videoReady = false;
-  bool _videoError = false;
-  bool _muted = true;
-
-  bool get _supportsInlineVideo {
-    if (kIsWeb) return true;
-    return defaultTargetPlatform == TargetPlatform.android ||
-        defaultTargetPlatform == TargetPlatform.iOS ||
-        defaultTargetPlatform == TargetPlatform.macOS ||
-        defaultTargetPlatform == TargetPlatform.windows;
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.ad.isVideo && _supportsInlineVideo) {
-      _initVideo();
-    }
-  }
-
-  @override
-  void didUpdateWidget(covariant _AdSlideContent oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (_videoReady && _videoController != null) {
-      if (widget.isActiveSlide) {
-        _videoController!.play();
-      } else {
-        _videoController!.pause();
-      }
-    }
-  }
-
-  Future<void> _initVideo() async {
-    try {
-      ensureWindowsVideoPlayerRegistered();
-      final uri = Uri.tryParse(widget.ad.mediaUrl);
-      if (uri == null) {
-        if (mounted) setState(() => _videoError = true);
-        return;
-      }
-      final ctrl = VideoPlayerController.networkUrl(
-        uri,
-        videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
-      );
-      _videoController = ctrl;
-      await ctrl.initialize();
-      await ctrl.setLooping(true);
-      await ctrl.setVolume(0);
-      if (widget.isActiveSlide) {
-        await ctrl.play();
-      }
-      if (mounted) {
-        setState(() {
-          _videoError = false;
-          _videoReady = true;
-        });
-      }
-    } catch (e) {
-      if (kDebugMode) debugPrint('AdBanner video init error: $e');
-      if (mounted) {
-        setState(() => _videoError = true);
-      }
-    }
-  }
-
-  @override
-  void dispose() {
-    _videoController?.dispose();
-    super.dispose();
-  }
-
-  void _toggleMute() {
-    final ctrl = _videoController;
-    if (ctrl == null || !_videoReady) return;
-    setState(() {
-      _muted = !_muted;
-      ctrl.setVolume(_muted ? 0 : 1);
-    });
-  }
-
-  @override
   Widget build(BuildContext context) {
-    if (widget.ad.isVideo) {
-      if (!_supportsInlineVideo || _videoError) {
-        return Container(
-          decoration: const BoxDecoration(
-            gradient: LinearGradient(
-              colors: [JomlaColors.navyDark, JomlaColors.oceanBlue],
-              begin: Alignment.topRight,
-              end: Alignment.bottomLeft,
-            ),
-          ),
-          child: Center(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(
-                  Icons.play_circle_fill_rounded,
-                  size: 54,
-                  color: Colors.white,
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  widget.ad.title.isNotEmpty
-                      ? widget.ad.title
-                      : 'فيديو إعلاني من منصة جُملة',
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w800,
-                    fontSize: 15,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    OutlinedButton.icon(
-                      onPressed: () {
-                        setState(() {
-                          _videoError = false;
-                          _videoReady = false;
-                        });
-                        _videoController?.dispose();
-                        _videoController = null;
-                        _initVideo();
-                      },
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: Colors.white,
-                        side: BorderSide(
-                          color: Colors.white.withValues(alpha: 0.6),
-                        ),
-                      ),
-                      icon: const Icon(Icons.refresh_rounded, size: 16),
-                      label: const Text('إعادة المحاولة'),
-                    ),
-                    OutlinedButton.icon(
-                      onPressed: () {
-                        if (SecurityValidator.isSafeHttpsUrl(
-                            widget.ad.mediaUrl)) {
-                          launchUrl(
-                            Uri.parse(widget.ad.mediaUrl),
-                            mode: LaunchMode.externalApplication,
-                          );
-                        }
-                      },
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: Colors.white,
-                        side: BorderSide(
-                          color: Colors.white.withValues(alpha: 0.6),
-                        ),
-                      ),
-                      icon: const Icon(Icons.open_in_new_rounded, size: 16),
-                      label: const Text('فتح خارجياً'),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        );
-      }
-
-      if (!_videoReady || _videoController == null) {
-        return Container(
-          color: JomlaColors.navyDark,
-          child: const Center(
-            child: CircularProgressIndicator(color: JomlaColors.skyBlue),
-          ),
-        );
-      }
-
-      return LayoutBuilder(
-        builder: (context, constraints) {
-          final vSize = _videoController!.value.size;
-          final vWidth = vSize.width > 0 ? vSize.width : 16.0;
-          final vHeight = vSize.height > 0 ? vSize.height : 9.0;
-          final videoAspect = vWidth / vHeight;
-          final containerAspect = constraints.maxHeight > 0
-              ? constraints.maxWidth / constraints.maxHeight
-              : 16 / 9;
-          // Cover edge-to-edge when aspect ratios are reasonably close;
-          // otherwise contain nicely on a dark navy backdrop so no text/subject is cropped!
-          final fitMode = (containerAspect / videoAspect) > 1.45 ||
-                  (videoAspect / containerAspect) > 1.45
-              ? BoxFit.contain
-              : BoxFit.cover;
-
-          return Stack(
-            fit: StackFit.expand,
-            children: [
-              Container(
-                decoration: const BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [Color(0xFF061121), JomlaColors.navyDark],
-                    begin: Alignment.topRight,
-                    end: Alignment.bottomLeft,
-                  ),
-                ),
-              ),
-              FittedBox(
-                fit: fitMode,
-                clipBehavior: Clip.hardEdge,
-                child: SizedBox(
-                  width: vWidth,
-                  height: vHeight,
-                  child: VideoPlayer(_videoController!),
-                ),
-              ),
-              Positioned(
-                top: 20,
-                left: 12,
-                child: Material(
-                  color: Colors.black.withValues(alpha: 0.55),
-                  shape: const CircleBorder(),
-                  child: InkWell(
-                    customBorder: const CircleBorder(),
-                    onTap: _toggleMute,
-                    child: Padding(
-                      padding: const EdgeInsets.all(7),
-                      child: Icon(
-                        _muted
-                            ? Icons.volume_off_rounded
-                            : Icons.volume_up_rounded,
-                        color: Colors.white,
-                        size: 18,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          );
-        },
+    if (ad.isVideo) {
+      return AdVideoPlayer(
+        url: ad.mediaUrl,
+        title: ad.title,
+        isActiveSlide: isActiveSlide,
       );
     }
 
     // Image Ad Slide
     return Image.network(
-      widget.ad.mediaUrl,
+      ad.mediaUrl,
       fit: BoxFit.cover,
       loadingBuilder: (context, child, progress) {
         if (progress == null) return child;
@@ -692,10 +458,10 @@ class _AdSlideContentState extends State<_AdSlideContent> {
                   size: 42,
                   color: Colors.white,
                 ),
-                if (widget.ad.title.isNotEmpty) ...[
+                if (ad.title.isNotEmpty) ...[
                   const SizedBox(height: 8),
                   Text(
-                    widget.ad.title,
+                    ad.title,
                     style: const TextStyle(
                       color: Colors.white,
                       fontWeight: FontWeight.w800,
