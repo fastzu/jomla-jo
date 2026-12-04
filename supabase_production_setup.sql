@@ -121,6 +121,9 @@ alter table public.orders
     check (cheque_status is null or cheque_status in ('proposed', 'counter_proposed', 'agreed', 'cleared', 'rejected')),
   add column if not exists cheque_counter_due_date date,
   add column if not exists cheque_counter_note text,
+  add column if not exists cheque_verification_status text default 'unverified',
+  add column if not exists cheque_verification_score integer,
+  add column if not exists cheque_verification_notes text,
   add column if not exists driver_id uuid references public.profiles(id) on delete set null,
   add column if not exists driver_name text,
   add column if not exists driver_phone text,
@@ -225,6 +228,22 @@ create table if not exists public.driver_invitations (
 
 alter table public.driver_invitations enable row level security;
 
+-- جدول مناديب/سائقين كل شركة (تاجر الجملة يرسل دعوة انضمام لسائقيه الخاصّين به)
+create table if not exists public.wholesaler_drivers (
+  id uuid default uuid_generate_v4() primary key,
+  wholesaler_id uuid references public.profiles(id) on delete cascade not null,
+  driver_id uuid references public.profiles(id) on delete cascade not null,
+  wholesaler_name text not null default '',
+  driver_name text not null default '',
+  driver_phone text not null default '',
+  status text not null default 'pending' check (status in ('pending', 'accepted', 'rejected')),
+  created_at timestamp with time zone default timezone('utc'::text, now()) not null,
+  responded_at timestamp with time zone,
+  unique (wholesaler_id, driver_id)
+);
+
+alter table public.wholesaler_drivers enable row level security;
+
 -- جدول الإشعارات الفورية (مربوط مع Supabase Realtime + إشعارات الهاتف)
 create table if not exists public.notifications (
   id uuid default uuid_generate_v4() primary key,
@@ -258,6 +277,12 @@ begin
     where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'driver_invitations'
   ) then
     alter publication supabase_realtime add table public.driver_invitations;
+  end if;
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'wholesaler_drivers'
+  ) then
+    alter publication supabase_realtime add table public.wholesaler_drivers;
   end if;
 exception when others then
   null;
@@ -2346,6 +2371,192 @@ $$;
 revoke all on function public.driver_respond_invitation(uuid, boolean, double precision, double precision) from public;
 grant execute on function public.driver_respond_invitation(uuid, boolean, double precision, double precision) to authenticated;
 
+-- دعوة سائق للانضمام لأسطول شركة/تاجر جملة محدد (بالبريد الإلكتروني أو رقم الهاتف)
+create or replace function public.wholesaler_invite_company_driver(p_identifier text)
+returns uuid
+language plpgsql
+security definer
+set search_path = public, auth
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_wholesaler record;
+  v_target record;
+  v_clean text := lower(trim(coalesce(p_identifier, '')));
+  v_digits text := regexp_replace(coalesce(p_identifier, ''), '[^0-9]', '', 'g');
+  v_link_id uuid;
+begin
+  if v_uid is null then
+    raise exception 'Authentication required';
+  end if;
+
+  select id, role, business_name, full_name
+  into v_wholesaler
+  from public.profiles
+  where id = v_uid;
+
+  if not found or (v_wholesaler.role not in ('wholesaler', 'admin')) then
+    raise exception 'Only wholesalers or admins can invite company drivers';
+  end if;
+
+  if length(v_clean) < 4 then
+    raise exception 'Please enter a valid driver email or phone number';
+  end if;
+
+  -- البحث بالإيميل في auth.users أو برقم الهاتف في profiles
+  select p.id, p.full_name, p.phone, p.is_suspended
+  into v_target
+  from public.profiles p
+  left join auth.users u on u.id = p.id
+  where (lower(coalesce(u.email, '')) = v_clean)
+     or (length(v_digits) >= 8 and right(regexp_replace(coalesce(p.phone, ''), '[^0-9]', '', 'g'), 9) = right(v_digits, 9))
+  limit 1;
+
+  if not found then
+    raise exception 'لم يتم العثور على حساب بهذا البريد الإلكتروني أو رقم الهاتف. اطلب من السائق إنشاء حساب في التطبيق أولاً.';
+  end if;
+
+  if v_target.id = v_uid then
+    raise exception 'لا يمكنك إرسال دعوة لنفسك';
+  end if;
+
+  if coalesce(v_target.is_suspended, false) = true then
+    raise exception 'هذا الحساب موقوف حالياً';
+  end if;
+
+  insert into public.wholesaler_drivers (
+    wholesaler_id, driver_id, wholesaler_name, driver_name, driver_phone, status, responded_at
+  ) values (
+    v_uid,
+    v_target.id,
+    coalesce(nullif(trim(v_wholesaler.business_name), ''), nullif(trim(v_wholesaler.full_name), ''), 'شركة جملة'),
+    coalesce(nullif(trim(v_target.full_name), ''), 'سائق'),
+    coalesce(v_target.phone, ''),
+    'pending',
+    null
+  )
+  on conflict (wholesaler_id, driver_id) do update
+  set
+    status = 'pending',
+    responded_at = null,
+    wholesaler_name = excluded.wholesaler_name,
+    driver_name = excluded.driver_name,
+    driver_phone = excluded.driver_phone
+  returning id into v_link_id;
+
+  insert into public.notifications (user_id, title, body, type)
+  values (
+    v_target.id,
+    '🚛 دعوة انضمام كسائق لشركة ' || coalesce(nullif(trim(v_wholesaler.business_name), ''), 'جُملة'),
+    'دعاك ' || coalesce(nullif(trim(v_wholesaler.business_name), ''), 'أحد تجار الجملة') || ' للانضمام كمندوب/سائق توصيل خاص بالشركة. افتح الإشعارات أو لوحة التوصيل لقبول الدعوة أو رفضها.',
+    'order'
+  );
+
+  return v_link_id;
+end;
+$$;
+
+revoke all on function public.wholesaler_invite_company_driver(text) from public;
+grant execute on function public.wholesaler_invite_company_driver(text) to authenticated;
+
+-- رد السائق على دعوة الانضمام لأسطول الشركة (قبول = تفعيل دوره كسائق وربطه بالشركة تلقائياً)
+create or replace function public.driver_respond_company_invite(
+  p_link_id uuid,
+  p_accept boolean
+)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_link record;
+begin
+  if v_uid is null then
+    raise exception 'Authentication required';
+  end if;
+
+  select * into v_link
+  from public.wholesaler_drivers
+  where id = p_link_id
+  for update;
+
+  if not found or (v_link.driver_id <> v_uid and not public.is_admin()) then
+    raise exception 'Company driver invitation not found';
+  end if;
+
+  if p_accept then
+    update public.wholesaler_drivers
+    set status = 'accepted', responded_at = now()
+    where id = p_link_id;
+
+    -- ترقية الحساب تلقائياً لدور سائق شاحنة (إذا لم يكن أدمن أو تاجر جملة)
+    perform set_config('app.allow_auto_verify', 'true', true);
+    update public.profiles
+    set
+      role = case when role in ('admin', 'wholesaler') then role else 'driver' end,
+      is_verified = true
+    where id = v_link.driver_id;
+
+    insert into public.notifications (user_id, title, body, type)
+    values (
+      v_link.wholesaler_id,
+      '✅ انضم السائق ' || v_link.driver_name || ' لفريق شركتك',
+      'قبل السائق ' || v_link.driver_name || ' دعوتك وأصبح متاحاً الآن لتعيينه على شحناتك.',
+      'order'
+    );
+  else
+    update public.wholesaler_drivers
+    set status = 'rejected', responded_at = now()
+    where id = p_link_id;
+
+    insert into public.notifications (user_id, title, body, type)
+    values (
+      v_link.wholesaler_id,
+      '❌ اعتذر ' || v_link.driver_name || ' عن الانضمام كسائق',
+      'رفض ' || v_link.driver_name || ' دعوة الانضمام لأسطول التوصيل.',
+      'order'
+    );
+  end if;
+end;
+$$;
+
+revoke all on function public.driver_respond_company_invite(uuid, boolean) from public;
+grant execute on function public.driver_respond_company_invite(uuid, boolean) to authenticated;
+
+-- حفظ نتيجة الفحص الأمني للشيك على الطلب
+create or replace function public.save_order_cheque_verification(
+  p_order_id uuid,
+  p_status text,
+  p_score integer,
+  p_notes text
+)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+begin
+  if v_uid is null then
+    raise exception 'Authentication required';
+  end if;
+
+  update public.orders
+  set
+    cheque_verification_status = case when p_status in ('verified', 'warning', 'rejected', 'unverified') then p_status else 'unverified' end,
+    cheque_verification_score = greatest(0, least(100, coalesce(p_score, 0))),
+    cheque_verification_notes = left(coalesce(trim(p_notes), ''), 400)
+  where id = p_order_id
+    and (retailer_id = v_uid or public.is_wholesaler_of_order(p_order_id) or public.is_admin());
+end;
+$$;
+
+revoke all on function public.save_order_cheque_verification(uuid, text, integer, text) from public;
+grant execute on function public.save_order_cheque_verification(uuid, text, integer, text) to authenticated;
+
 create or replace function public.validate_discount_coupon(
   p_code text,
   p_subtotal numeric,
@@ -2512,6 +2723,7 @@ grant select on public.user_subscriptions to authenticated;
 grant select on public.app_settings to anon, authenticated;
 grant select on public.ad_banners to anon, authenticated;
 grant select on public.driver_invitations to authenticated;
+grant select on public.wholesaler_drivers to authenticated;
 grant select, update, delete on public.notifications to authenticated;
 grant select on public.discount_coupons to authenticated;
 
@@ -2675,6 +2887,15 @@ using (
   auth.uid() = driver_id
   or auth.uid() = invited_by
   or public.is_wholesaler_of_order(order_id)
+  or public.is_admin()
+);
+
+drop policy if exists "Wholesaler drivers select policy" on public.wholesaler_drivers;
+create policy "Wholesaler drivers select policy"
+on public.wholesaler_drivers for select
+using (
+  auth.uid() = wholesaler_id
+  or auth.uid() = driver_id
   or public.is_admin()
 );
 

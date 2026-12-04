@@ -9,6 +9,7 @@ import '../../core/config/supabase_config.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/jod_formatter.dart';
 import '../../models/cart_item.dart';
+import '../../services/document_forensics_service.dart';
 import '../../state/app_state.dart';
 import '../../widgets/animated_containers.dart';
 import '../../widgets/map_location_picker.dart';
@@ -44,11 +45,14 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   double _discountAmount = 0.000;
   bool _checkingCoupon = false;
 
-  // Post-Dated Cheque agreement proposal
+  // Post-Dated Cheque agreement proposal + Anti-Forgery Verification
   DateTime _chequeDueDate = DateTime.now().add(const Duration(days: 30));
   String _chequeBank = SupabaseConfig.jordanBanks.first;
   final _chequeNumberCtrl = TextEditingController();
   final _chequeNotesCtrl = TextEditingController();
+  ChequeInspectionResult? _chequeInspection;
+  Map<String, dynamic>? _chequeAiRaw;
+  bool _verifyingCheque = false;
 
   // Frozen cart snapshot during submission so clearCart() never flashes 0.000 JOD before navigation
   bool _isSubmitting = false;
@@ -86,6 +90,56 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     );
     if (picked != null && mounted) {
       setState(() => _chequeDueDate = picked);
+      _recheckChequeLocally();
+    }
+  }
+
+  void _recheckChequeLocally() {
+    if (_paymentMethod != 'cheque' || _receiptBytes == null) return;
+    final res = DocumentForensicsService.inspectJordanianCheque(
+      bytes: _receiptBytes!,
+      expectedBankName: _chequeBank,
+      expectedDueDate: _chequeDueDate,
+      expectedChequeNumber: _chequeNumberCtrl.text.trim().isNotEmpty
+          ? _chequeNumberCtrl.text.trim()
+          : null,
+      serverAiResult: _chequeAiRaw,
+    );
+    setState(() => _chequeInspection = res);
+  }
+
+  Future<void> _inspectUploadedCheque(Uint8List bytes) async {
+    setState(() => _verifyingCheque = true);
+    final aiRes = await context.read<AppState>().verifyDocumentViaAi(
+          docType: 'cheque',
+          bytes: bytes,
+          expectedBank: _chequeBank,
+          expectedDueDate: _chequeDueDate,
+        );
+    final res = DocumentForensicsService.inspectJordanianCheque(
+      bytes: bytes,
+      expectedBankName: _chequeBank,
+      expectedDueDate: _chequeDueDate,
+      expectedChequeNumber: _chequeNumberCtrl.text.trim().isNotEmpty
+          ? _chequeNumberCtrl.text.trim()
+          : null,
+      serverAiResult: aiRes,
+    );
+    if (!mounted) return;
+    setState(() {
+      _chequeAiRaw = aiRes;
+      _chequeInspection = res;
+      _verifyingCheque = false;
+      if (_chequeNumberCtrl.text.trim().isEmpty &&
+          res.extractedChequeNumber != null &&
+          res.extractedChequeNumber!.trim().isNotEmpty) {
+        _chequeNumberCtrl.text = res.extractedChequeNumber!.trim();
+      }
+    });
+    if (res.isRejected) {
+      JomlaToast.error(context, res.summaryAr);
+    } else if (res.isVerified) {
+      JomlaToast.success(context, res.summaryAr);
     }
   }
 
@@ -115,13 +169,18 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   Future<void> _pickReceipt() async {
     final picker = ImagePicker();
     final file =
-        await picker.pickImage(source: ImageSource.gallery, imageQuality: 85);
+        await picker.pickImage(source: ImageSource.gallery, imageQuality: 88);
     if (file == null) return;
     final bytes = await file.readAsBytes();
     setState(() {
       _receiptBytes = bytes;
       _receiptFileName = file.name.isNotEmpty ? file.name : 'cliq_receipt.jpg';
+      _chequeAiRaw = null;
+      _chequeInspection = null;
     });
+    if (_paymentMethod == 'cheque') {
+      await _inspectUploadedCheque(bytes);
+    }
   }
 
   Future<void> _openMapPicker() async {
@@ -149,6 +208,23 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     if (_paymentMethod == 'cliq' && _receiptBytes == null) {
       JomlaToast.show(context, 'يرجى رفع صورة إيصال التحويل عبر كليك (CliQ) قبل إرسال الطلب.', type: JomlaToastType.warning);
       return;
+    }
+
+    if (_paymentMethod == 'cheque') {
+      if (_receiptBytes == null) {
+        JomlaToast.warning(
+          context,
+          'يرجى تصوير/رفع صورة الشيك البنكي للتحقق من أصالته وتطابق البنك وتاريخ الاستحقاق.',
+        );
+        return;
+      }
+      if (_chequeInspection?.isRejected == true) {
+        JomlaToast.error(
+          context,
+          _chequeInspection!.summaryAr,
+        );
+        return;
+      }
     }
 
     final state = context.read<AppState>();
@@ -186,6 +262,12 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
               _chequeNotesCtrl.text.trim().isNotEmpty
           ? _chequeNotesCtrl.text.trim()
           : null,
+      chequeVerificationStatus:
+          _paymentMethod == 'cheque' ? _chequeInspection?.status : null,
+      chequeVerificationScore:
+          _paymentMethod == 'cheque' ? _chequeInspection?.score : null,
+      chequeVerificationNotes:
+          _paymentMethod == 'cheque' ? _chequeInspection?.summaryAr : null,
     );
 
     if (!mounted) return;
@@ -707,10 +789,13 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                                                   .difference(DateTime.now())
                                                   .inDays ==
                                               days,
-                                          onSelected: (_) => setState(() {
-                                            _chequeDueDate = DateTime.now()
-                                                .add(Duration(days: days));
-                                          }),
+                                          onSelected: (_) {
+                                            setState(() {
+                                              _chequeDueDate = DateTime.now()
+                                                  .add(Duration(days: days));
+                                            });
+                                            _recheckChequeLocally();
+                                          },
                                         ),
                                     ],
                                   ),
@@ -751,6 +836,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                                     onChanged: (v) {
                                       if (v != null) {
                                         setState(() => _chequeBank = v);
+                                        _recheckChequeLocally();
                                       }
                                     },
                                   ),
@@ -783,14 +869,107 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                                     style: OutlinedButton.styleFrom(
                                       backgroundColor: Colors.white,
                                     ),
-                                    icon: const Icon(Icons.camera_alt_outlined,
+                                    icon: const Icon(Icons.document_scanner_rounded,
                                         size: 18),
                                     label: Text(
                                       _receiptBytes == null
-                                          ? 'إرفاق صورة الشيك (اختياري)'
-                                          : 'تم إرفاق صورة الشيك ✓ (تغيير)',
+                                          ? 'رفع صورة الشيك للفحص الأمني (إلزامي)'
+                                          : 'تم إرفاق وفحص الشيك ✓ (تغيير الصورة)',
                                     ),
                                   ),
+                                  if (_verifyingCheque) ...[
+                                    const SizedBox(height: 8),
+                                    const Row(
+                                      children: [
+                                        SizedBox(
+                                          width: 16,
+                                          height: 16,
+                                          child: CircularProgressIndicator(
+                                              strokeWidth: 2),
+                                        ),
+                                        SizedBox(width: 8),
+                                        Text(
+                                          'جاري فحص أصالة الشيك ومطابقة البنك والتاريخ وسطر MICR...',
+                                          style: TextStyle(fontSize: 12),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                  if (_chequeInspection != null) ...[
+                                    const SizedBox(height: 8),
+                                    Container(
+                                      padding: const EdgeInsets.all(10),
+                                      decoration: BoxDecoration(
+                                        color: _chequeInspection!.isRejected
+                                            ? JomlaColors.dangerSoft
+                                            : _chequeInspection!.isVerified
+                                                ? JomlaColors.successSoft
+                                                : JomlaColors.warningSoft,
+                                        borderRadius: BorderRadius.circular(12),
+                                        border: Border.all(
+                                          color: _chequeInspection!.isRejected
+                                              ? JomlaColors.danger
+                                              : _chequeInspection!.isVerified
+                                                  ? JomlaColors.success
+                                                  : JomlaColors.warning,
+                                        ),
+                                      ),
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.stretch,
+                                        children: [
+                                          Text(
+                                            '🛡️ فحص أصالة الشيك (${_chequeInspection!.score}%): ${_chequeInspection!.summaryAr}',
+                                            style: const TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w800,
+                                              color: JomlaColors.navyDark,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 4),
+                                          ..._chequeInspection!.checks.map(
+                                            (c) => Padding(
+                                              padding:
+                                                  const EdgeInsets.only(top: 2),
+                                              child: Row(
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.start,
+                                                children: [
+                                                  Icon(
+                                                    c.passed
+                                                        ? Icons
+                                                            .check_circle_rounded
+                                                        : c.isWarning
+                                                            ? Icons
+                                                                .info_outline_rounded
+                                                            : Icons
+                                                                .cancel_rounded,
+                                                    size: 14,
+                                                    color: c.passed
+                                                        ? JomlaColors.success
+                                                        : c.isWarning
+                                                            ? JomlaColors.warning
+                                                            : JomlaColors.danger,
+                                                  ),
+                                                  const SizedBox(width: 5),
+                                                  Expanded(
+                                                    child: Text(
+                                                      c.label,
+                                                      style: const TextStyle(
+                                                        fontSize: 11.5,
+                                                        fontWeight:
+                                                            FontWeight.w600,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
                                   const SizedBox(height: 8),
                                   const Text(
                                     'ملاحظة: يُرسل هذا العرض للتاجر للموافقة أو اقتراح تاريخ استحقاق بديل، ولا تُخصم عمولة المنصة إلا عند حلول تاريخ استحقاق الشيك المتفق عليه.',

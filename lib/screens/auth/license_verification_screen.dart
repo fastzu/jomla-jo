@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import '../../core/theme/app_theme.dart';
+import '../../services/document_forensics_service.dart';
 import '../../services/license_qr_service.dart';
 import '../../state/app_state.dart';
 import '../../widgets/animated_containers.dart';
@@ -23,6 +24,7 @@ class _LicenseVerificationScreenState extends State<LicenseVerificationScreen> {
   Uint8List? _licenseBytes;
   String? _licenseFileName;
   LicenseQrScanResult? _qrResult;
+  OfficialDocumentInspectionResult? _docForensics;
   DateTime? _expiryDate;
   final _qrManualCtrl = TextEditingController();
   final _licenseNumCtrl = TextEditingController();
@@ -49,20 +51,39 @@ class _LicenseVerificationScreenState extends State<LicenseVerificationScreen> {
         return;
       }
       final bytes = await picked.readAsBytes();
-      final scan = LicenseQrService.scanFromImageBytes(bytes);
+      if (!mounted) return;
+      final state = context.read<AppState>();
+      final aiRes = await state.verifyDocumentViaAi(
+        docType: 'commercial_registry',
+        bytes: bytes,
+      );
+      final forensics = DocumentForensicsService.inspectOfficialDocument(
+        bytes,
+        serverAiResult: aiRes,
+      );
+      final scan = forensics.qrResult;
 
+      if (!mounted) return;
       setState(() {
         _licenseBytes = bytes;
         _licenseFileName = picked.name;
         _qrResult = scan;
+        _docForensics = forensics;
         if (scan.found && scan.rawQr != null) {
           _qrManualCtrl.text = scan.rawQr!;
         }
+        final aiExpStr = aiRes?['expiry_date']?.toString();
+        final aiExp = aiExpStr != null ? DateTime.tryParse(aiExpStr) : null;
         if (scan.extractedExpiryDate != null) {
           _expiryDate = scan.extractedExpiryDate;
+        } else if (aiExp != null) {
+          _expiryDate = aiExp;
         }
+        final aiNum = aiRes?['license_number']?.toString();
         if (scan.extractedLicenseNumber != null) {
           _licenseNumCtrl.text = scan.extractedLicenseNumber!;
+        } else if (aiNum != null && aiNum.trim().isNotEmpty) {
+          _licenseNumCtrl.text = aiNum.trim();
         }
         _scanning = false;
       });
@@ -96,6 +117,12 @@ class _LicenseVerificationScreenState extends State<LicenseVerificationScreen> {
     if (_expiryDate == null) {
       setState(() =>
           _errorMsg = 'يرجى تحديد تاريخ انتهاء صلاحية الرخصة لإتمام التحقق.');
+      return;
+    }
+
+    if (_docForensics?.tamperDetected == true) {
+      setState(() => _errorMsg =
+          _docForensics!.summaryAr);
       return;
     }
 
@@ -223,7 +250,94 @@ class _LicenseVerificationScreenState extends State<LicenseVerificationScreen> {
                       ),
                     ),
 
-                  if (_qrResult != null) ...[
+                  if (_docForensics != null) ...[
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: _docForensics!.tamperDetected
+                            ? JomlaColors.dangerSoft
+                            : _docForensics!.isLikelyAuthentic
+                                ? JomlaColors.successSoft
+                                : JomlaColors.warningSoft,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: _docForensics!.tamperDetected
+                              ? JomlaColors.danger
+                              : _docForensics!.isLikelyAuthentic
+                                  ? JomlaColors.success
+                                  : JomlaColors.warning,
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            children: [
+                              Icon(
+                                _docForensics!.tamperDetected
+                                    ? Icons.gpp_bad_rounded
+                                    : _docForensics!.isLikelyAuthentic
+                                        ? Icons.verified_user_rounded
+                                        : Icons.gpp_maybe_rounded,
+                                color: _docForensics!.tamperDetected
+                                    ? JomlaColors.danger
+                                    : _docForensics!.isLikelyAuthentic
+                                        ? JomlaColors.success
+                                        : JomlaColors.warning,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  'تقرير فحص أصالة السجل التجاري / الرخصة (${_docForensics!.score}%)',
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w900,
+                                    fontSize: 13.5,
+                                    color: JomlaColors.navyDark,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          ..._docForensics!.checks.map(
+                            (chk) => Padding(
+                              padding: const EdgeInsets.only(top: 3),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Icon(
+                                    chk.passed
+                                        ? Icons.check_circle_rounded
+                                        : chk.isWarning
+                                            ? Icons.info_outline_rounded
+                                            : Icons.cancel_rounded,
+                                    size: 15,
+                                    color: chk.passed
+                                        ? JomlaColors.success
+                                        : chk.isWarning
+                                            ? JomlaColors.warning
+                                            : JomlaColors.danger,
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: Text(
+                                      chk.label,
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                        color: JomlaColors.navyDark,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                  ] else if (_qrResult != null) ...[
                     Container(
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(

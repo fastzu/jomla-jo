@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../core/utils/jod_formatter.dart';
@@ -483,7 +484,7 @@ class SupabaseService {
     final res = await _client
         .from('sub_orders')
         .select(
-          '*, orders(order_number, delivery_method, shipping_city, shipping_phone, retailer_business_name, shipping_maps_url, payment_method, payment_status, status, cheque_due_date, cheque_bank_name, cheque_number, cheque_notes, cheque_status, cheque_counter_due_date, cheque_counter_note), profiles!sub_orders_wholesaler_id_fkey(business_name, city, phone), order_items(*, products(title, unit_type, units_per_pack))',
+          '*, orders(order_number, delivery_method, shipping_city, shipping_phone, retailer_business_name, shipping_maps_url, payment_method, payment_status, status, cheque_due_date, cheque_bank_name, cheque_number, cheque_notes, cheque_status, cheque_counter_due_date, cheque_counter_note, cheque_verification_status, cheque_verification_score, cheque_verification_notes, driver_name), profiles!sub_orders_wholesaler_id_fkey(business_name, city, phone), order_items(*, products(title, unit_type, units_per_pack))',
         )
         .eq('wholesaler_id', wholesalerId)
         .order('created_at', ascending: false);
@@ -813,8 +814,99 @@ class SupabaseService {
           table: 'driver_invitations',
           callback: (_) => onInvitationsChanged(),
         )
+        .onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: 'wholesaler_drivers',
+          callback: (_) => onInvitationsChanged(),
+        )
         .subscribe();
     return channel;
+  }
+
+  // ---- Company Private Fleet Drivers (Wholesaler -> Driver Membership Invite) ----
+
+  Future<List<CompanyDriverLinkModel>> fetchCompanyDriverLinks() async {
+    final res = await _client
+        .from('wholesaler_drivers')
+        .select()
+        .order('created_at', ascending: false);
+    return (res as List)
+        .map((e) => CompanyDriverLinkModel.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<String> wholesalerInviteCompanyDriver(String identifier) async {
+    final id = await _client.rpc(
+      'wholesaler_invite_company_driver',
+      params: {'p_identifier': identifier.trim()},
+    ) as String;
+    return id;
+  }
+
+  Future<void> driverRespondCompanyInvite({
+    required String linkId,
+    required bool accept,
+  }) async {
+    await _client.rpc(
+      'driver_respond_company_invite',
+      params: {
+        'p_link_id': linkId,
+        'p_accept': accept,
+      },
+    );
+  }
+
+  // ---- Document & Cheque Verification (Optional Gemini Vision Edge Function + DB Save) ----
+
+  Future<Map<String, dynamic>?> verifyDocumentViaAi({
+    required String docType, // 'commercial_registry' | 'cheque'
+    required Uint8List bytes,
+    String? expectedBank,
+    DateTime? expectedDueDate,
+  }) async {
+    try {
+      final mime = SecurityValidator.detectImageMimeType(bytes);
+      final dueStr = expectedDueDate != null
+          ? '${expectedDueDate.year.toString().padLeft(4, '0')}-${expectedDueDate.month.toString().padLeft(2, '0')}-${expectedDueDate.day.toString().padLeft(2, '0')}'
+          : null;
+      final res = await _client.functions.invoke(
+        'verify-document-ai',
+        body: {
+          'doc_type': docType,
+          'image_base64': base64Encode(bytes),
+          'mime_type': mime,
+          'expected_bank': expectedBank,
+          'expected_due_date': dueStr,
+        },
+      );
+      if (res.status == 200 && res.data is Map<String, dynamic>) {
+        final map = res.data as Map<String, dynamic>;
+        if (map['ai_enabled'] == true) return map;
+      }
+    } catch (_) {
+      // Optional AI Edge Function — gracefully falls back to on-device forensics
+    }
+    return null;
+  }
+
+  Future<void> saveOrderChequeVerification({
+    required String orderId,
+    required String status,
+    required int score,
+    required String notes,
+  }) async {
+    try {
+      await _client.rpc(
+        'save_order_cheque_verification',
+        params: {
+          'p_order_id': orderId,
+          'p_status': status,
+          'p_score': score,
+          'p_notes': notes,
+        },
+      );
+    } catch (_) {}
   }
 
   Future<void> wholesalerOfferReplacement({

@@ -99,3 +99,75 @@ class DriverInvitationModel {
     );
   }
 }
+
+/// Company-specific fleet membership linking a Wholesaler to their own private Delivery Drivers.
+class CompanyDriverLinkModel {
+  final String id;
+  final String wholesalerId;
+  final String driverId;
+  final String wholesalerName;
+  final String driverName;
+  final String driverPhone;
+  final String status; // 'pending' | 'accepted' | 'rejected'
+  final DateTime createdAt;
+  final DateTime? respondedAt;
+
+  const CompanyDriverLinkModel({
+    required this.id,
+    required this.wholesalerId,
+    required this.driverId,
+    this.wholesalerName = '',
+    this.driverName = '',
+    this.driverPhone = '',
+    this.status = 'pending',
+    required this.createdAt,
+    this.respondedAt,
+  });
+
+  bool get isPending => status == 'pending';
+  bool get isAccepted => status == 'accepted';
+  bool get isRejected => status == 'rejected';
+
+  String get statusLabelAr {
+    switch (status) {
+      case 'accepted':
+        return 'منضم لفريق الشركة ✓';
+      case 'rejected':
+        return 'رفض الدعوة';
+      default:
+        return 'بانتظار قبول السائق';
+    }
+  }
+
+  factory CompanyDriverLinkModel.fromJson(Map<String, dynamic> json) {
+    return CompanyDriverLinkModel(
+      id: json['id'].toString(),
+      wholesalerId: json['wholesaler_id'].toString(),
+      driverId: json['driver_id'].toString(),
+      wholesalerName: (json['wholesaler_name'] ?? '').toString(),
+      driverName: (json['driver_name'] ?? 'سائق').toString(),
+      driverPhone: (json['driver_phone'] ?? '').toString(),
+      status: (json['status'] ?? 'pending').toString(),
+      createdAt: json['created_at'] != null
+          ? DateTime.tryParse(json['created_at'].toString()) ?? DateTime.now()
+          : DateTime.now(),
+      respondedAt: json['responded_at'] != null
+          ? DateTime.tryParse(json['responded_at'].toString())
+          : null,
+    );
+  }
+
+  CompanyDriverLinkModel copyWith({String? status, DateTime? respondedAt}) {
+    return CompanyDriverLinkModel(
+      id: id,
+      wholesalerId: wholesalerId,
+      driverId: driverId,
+      wholesalerName: wholesalerName,
+      driverName: driverName,
+      driverPhone: driverPhone,
+      status: status ?? this.status,
+      createdAt: createdAt,
+      respondedAt: respondedAt ?? this.respondedAt,
+    );
+  }
+}

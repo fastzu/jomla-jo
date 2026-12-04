@@ -5,8 +5,207 @@ import '../models/profile.dart';
 import '../state/app_state.dart';
 import 'jomla_toast.dart';
 
+/// Dialog allowing ANY Wholesaler (or Admin) to invite their own private company drivers
+/// by email or phone number. Once the driver accepts, they automatically join the company's fleet!
+class ManageCompanyDriversDialog extends StatefulWidget {
+  const ManageCompanyDriversDialog({super.key});
+
+  static Future<void> show(BuildContext context) {
+    return showDialog<void>(
+      context: context,
+      builder: (_) => const ManageCompanyDriversDialog(),
+    );
+  }
+
+  @override
+  State<ManageCompanyDriversDialog> createState() =>
+      _ManageCompanyDriversDialogState();
+}
+
+class _ManageCompanyDriversDialogState
+    extends State<ManageCompanyDriversDialog> {
+  final _identifierCtrl = TextEditingController();
+  bool _sending = false;
+
+  @override
+  void dispose() {
+    _identifierCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _sendCompanyInvite() async {
+    final val = _identifierCtrl.text.trim();
+    if (val.length < 4) {
+      JomlaToast.warning(
+          context, 'أدخل البريد الإلكتروني أو رقم هاتف السائق.');
+      return;
+    }
+    setState(() => _sending = true);
+    final err =
+        await context.read<AppState>().wholesalerInviteCompanyDriver(val);
+    if (!mounted) return;
+    setState(() => _sending = false);
+    if (err == null) {
+      _identifierCtrl.clear();
+      JomlaToast.success(
+        context,
+        'تم إرسال دعوة الانضمام للسائق بنجاح! بمجرد قبوله سيظهر ضمن مناديب شركتك ✓',
+      );
+    } else {
+      JomlaToast.error(context, err);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = context.watch<AppState>();
+    final links = state.myCompanyDrivers;
+
+    return AlertDialog(
+      title: const Row(
+        children: [
+          Icon(Icons.groups_rounded, color: JomlaColors.oceanBlue),
+          SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'إدارة سائقين ومناديب الشركة',
+              style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16),
+            ),
+          ),
+        ],
+      ),
+      content: SizedBox(
+        width: 460,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'أرسل دعوة لأي سائق شاحنة/مندوب خاص بشركتك (عبر بريده الإلكتروني أو رقم هاتفه المسجّل في جُملة). بمجرد قبول السائق للدعوة ينضم تلقائياً لفريق شركتك وتستطيع تعيينه على أي طلب لمتابعة موقعه على الخريطة والبروجرس.',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  color: JomlaColors.textSecondary,
+                  height: 1.45,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _identifierCtrl,
+                      decoration: const InputDecoration(
+                        isDense: true,
+                        labelText: 'إيميل أو رقم هاتف السائق',
+                        hintText: 'driver@company.com أو 079xxxxxxx',
+                        prefixIcon: Icon(Icons.person_add_alt_1_rounded),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  ElevatedButton(
+                    onPressed: _sending ? null : _sendCompanyInvite,
+                    child: _sending
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Text('إرسال دعوة'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Text(
+                'مناديب وسائقو الشركة (${links.length})',
+                style: const TextStyle(
+                  fontWeight: FontWeight.w800,
+                  fontSize: 13.5,
+                  color: JomlaColors.navyDark,
+                ),
+              ),
+              const SizedBox(height: 8),
+              if (links.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 12),
+                  child: Text(
+                    'لم تتم دعوة أي سائق خاص بشركتك بعد.',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: JomlaColors.textSecondary,
+                    ),
+                  ),
+                )
+              else
+                ...links.map(
+                  (l) => Container(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: l.isAccepted
+                          ? JomlaColors.successSoft.withValues(alpha: 0.6)
+                          : l.isRejected
+                              ? JomlaColors.dangerSoft.withValues(alpha: 0.6)
+                              : JomlaColors.iceTint,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Row(
+                      children: [
+                        const CircleAvatar(
+                          radius: 16,
+                          backgroundColor: JomlaColors.navyDark,
+                          child: Icon(
+                            Icons.local_shipping_rounded,
+                            size: 16,
+                            color: JomlaColors.skyBlue,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                l.driverName,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 13,
+                                ),
+                              ),
+                              Text(
+                                '${l.driverPhone} • ${l.statusLabelAr}',
+                                style: const TextStyle(
+                                  fontSize: 11.5,
+                                  color: JomlaColors.textSecondary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('إغلاق'),
+        ),
+      ],
+    );
+  }
+}
+
 /// Dialog allowing Admin or Wholesaler to select a registered Delivery Driver
-/// and send them a live delivery invitation (which the driver can Accept or Reject).
+/// (prioritizing the Wholesaler's own private company fleet!) and send them a live delivery invitation.
 class AssignDriverInvitationDialog extends StatefulWidget {
   final String orderId;
   final String orderNumber;
@@ -84,7 +283,13 @@ class _AssignDriverInvitationDialogState
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
-    final List<UserProfile> drivers = state.availableDrivers;
+    final myFleetIds = state.myAcceptedCompanyDriverIds;
+    final List<UserProfile> drivers = List<UserProfile>.from(state.availableDrivers)
+      ..sort((a, b) {
+        final aMine = myFleetIds.contains(a.id) ? 0 : 1;
+        final bMine = myFleetIds.contains(b.id) ? 0 : 1;
+        return aMine.compareTo(bMine);
+      });
     final existingInvites = state.invitationsForOrder(widget.orderId);
 
     return AlertDialog(
@@ -102,19 +307,25 @@ class _AssignDriverInvitationDialogState
         ],
       ),
       content: SizedBox(
-        width: 440,
+        width: 450,
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                'سيتم إرسال دعوة (Invitation) مباشرة إلى السائق المختار لتوصيل الشحنة إلى ${widget.shippingCity}، ويمكنه قبولها أو رفضها من لوحة التوصيل.',
+                'سيتم إرسال دعوة (Invitation) مباشرة إلى السائق لتوصيل الشحنة إلى ${widget.shippingCity}. فور قبول السائق سيظهر اسمه وموقع شاحنته على البروجرس واللوحة.',
                 style: const TextStyle(
                   fontSize: 12.5,
                   color: JomlaColors.textSecondary,
                   height: 1.45,
                 ),
+              ),
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                onPressed: () => ManageCompanyDriversDialog.show(context),
+                icon: const Icon(Icons.person_add_alt_1_rounded, size: 17),
+                label: const Text('دعوة سائق جديد للانضمام لشركتك (بالإيميل/الهاتف)'),
               ),
               const SizedBox(height: 12),
               if (existingInvites.isNotEmpty) ...[
@@ -166,7 +377,7 @@ class _AssignDriverInvitationDialogState
                     borderRadius: BorderRadius.circular(12),
                   ),
                   child: const Text(
-                    'لا يوجد سائقون مسجّلون حالياً.\nيمكن لمدير المنصة تعيين أي حساب كـ "سائق شاحنة" من تبويب إدارة المستخدمين في لوحة الإدارة.',
+                    'لا يوجد سائقون متاحون حالياً.\nاضغط على زر "دعوة سائق جديد للانضمام لشركتك" أعلاه لإضافة مناديب شركتك بالبريد الإلكتروني أو رقم الهاتف.',
                     style: TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w700,
@@ -188,7 +399,7 @@ class _AssignDriverInvitationDialogState
                         (d) => DropdownMenuItem<String>(
                           value: d.id,
                           child: Text(
-                            '${d.fullName} — ${d.city} (${d.phone})',
+                            '${myFleetIds.contains(d.id) ? "★ سائق شركتك: " : ""}${d.fullName} — ${d.city} (${d.phone})',
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),

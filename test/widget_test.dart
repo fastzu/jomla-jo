@@ -12,6 +12,7 @@ import 'package:jomla_jo/models/driver_invitation.dart';
 import 'package:jomla_jo/models/order.dart';
 import 'package:jomla_jo/models/subscription.dart';
 import 'package:jomla_jo/models/wallet.dart';
+import 'package:jomla_jo/services/document_forensics_service.dart';
 import 'package:jomla_jo/services/excel_import_service.dart';
 import 'package:jomla_jo/services/license_qr_service.dart';
 import 'package:jomla_jo/widgets/map_location_picker.dart';
@@ -635,6 +636,87 @@ void main() {
       expect(inv.driverName, 'أحمد السائق');
       expect(inv.copyWith(status: 'accepted').isAccepted, true);
       expect(inv.copyWith(status: 'rejected').isRejected, true);
+
+      final link = CompanyDriverLinkModel.fromJson({
+        'id': 'lnk-1',
+        'wholesaler_id': 'w-1',
+        'driver_id': 'd-1',
+        'wholesaler_name': 'شركة عمّان للجملة',
+        'driver_name': 'أحمد السائق',
+        'driver_phone': '0791234567',
+        'status': 'pending',
+      });
+      expect(link.isPending, true);
+      expect(link.copyWith(status: 'accepted').isAccepted, true);
+    });
+  });
+
+  group('Commercial Registry & Jordanian Cheque Anti-Forgery Forensics', () {
+    test('detects Photoshop/Canva editing metadata signatures immediately', () {
+      final forgedBytes = Uint8List.fromList(
+        utf8.encode('JFIF...Adobe Photoshop 2025...fake'),
+      );
+      expect(
+        DocumentForensicsService.detectEditingSoftwareSignature(forgedBytes),
+        'ADOBE PHOTOSHOP',
+      );
+
+      final cleanBytes = Uint8List.fromList([
+        0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01,
+      ]);
+      expect(
+        DocumentForensicsService.detectEditingSoftwareSignature(cleanBytes),
+        isNull,
+      );
+    });
+
+    test('rejects cheque when bank or due date mismatches or tampering found',
+        () {
+      final cleanBytes = Uint8List.fromList([
+        0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01,
+      ]);
+      final wrongDate = DocumentForensicsService.inspectJordanianCheque(
+        bytes: cleanBytes,
+        expectedBankName: 'البنك العربي',
+        expectedDueDate: DateTime(2027, 2, 1),
+        serverAiResult: {
+          'bank_name': 'البنك العربي',
+          'due_date': '2027-03-15',
+          'has_micr_line': true,
+          'tampering_detected': false,
+        },
+      );
+      expect(wrongDate.isRejected, true);
+      expect(wrongDate.dueDateMatches, false);
+
+      final wrongBank = DocumentForensicsService.inspectJordanianCheque(
+        bytes: cleanBytes,
+        expectedBankName: 'البنك العربي',
+        expectedDueDate: DateTime(2027, 2, 1),
+        serverAiResult: {
+          'bank_name': 'بنك الاتحاد',
+          'due_date': '2027-02-01',
+          'has_micr_line': true,
+          'tampering_detected': false,
+        },
+      );
+      expect(wrongBank.isRejected, true);
+      expect(wrongBank.bankMatches, false);
+
+      final matched = DocumentForensicsService.inspectJordanianCheque(
+        bytes: cleanBytes,
+        expectedBankName: 'البنك العربي',
+        expectedDueDate: DateTime(2027, 2, 1),
+        serverAiResult: {
+          'bank_name': 'البنك العربي',
+          'due_date': '2027-02-01',
+          'has_micr_line': true,
+          'tampering_detected': false,
+        },
+      );
+      expect(matched.isRejected, false);
+      expect(matched.bankMatches, true);
+      expect(matched.dueDateMatches, true);
     });
   });
 }

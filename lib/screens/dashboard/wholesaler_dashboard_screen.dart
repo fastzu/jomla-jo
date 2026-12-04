@@ -441,6 +441,17 @@ class _WholesalerDashboardScreenState extends State<WholesalerDashboardScreen>
                               label: const Text('المحفظة وسحب الأرباح'),
                             ),
                             OutlinedButton.icon(
+                              onPressed: () =>
+                                  ManageCompanyDriversDialog.show(context),
+                              icon: const Icon(
+                                Icons.local_shipping_rounded,
+                                size: 18,
+                              ),
+                              label: Text(
+                                'سائقو الشركة (${state.myAcceptedCompanyDriverIds.length})',
+                              ),
+                            ),
+                            OutlinedButton.icon(
                               onPressed: () {
                                 Navigator.of(context).push(
                                   MaterialPageRoute(
@@ -1037,6 +1048,50 @@ class _WholesalerSubOrderCard extends StatelessWidget {
                       ),
                     ),
                   ],
+                  if (subOrder.chequeVerificationStatus != null &&
+                      subOrder.chequeVerificationStatus != 'unverified') ...[
+                    const SizedBox(height: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 7),
+                      decoration: BoxDecoration(
+                        color: subOrder.chequeVerificationStatus == 'verified'
+                            ? JomlaColors.successSoft
+                            : subOrder.chequeVerificationStatus == 'rejected'
+                                ? JomlaColors.dangerSoft
+                                : JomlaColors.warningSoft,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            subOrder.chequeVerificationStatus == 'verified'
+                                ? Icons.verified_user_rounded
+                                : Icons.gpp_maybe_rounded,
+                            size: 17,
+                            color: subOrder.chequeVerificationStatus ==
+                                    'verified'
+                                ? JomlaColors.success
+                                : subOrder.chequeVerificationStatus ==
+                                        'rejected'
+                                    ? JomlaColors.danger
+                                    : JomlaColors.warning,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              'فحص أصالة الشيك (${subOrder.chequeVerificationScore ?? 0}%): ${subOrder.chequeVerificationNotes ?? ""}',
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w800,
+                                color: JomlaColors.navyDark,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 8),
                   if (subOrder.chequeStatus == 'proposed')
                     Wrap(
@@ -1184,7 +1239,37 @@ class _WholesalerSubOrderCard extends StatelessWidget {
               ),
             ),
           ],
-          if (latestInvite != null) ...[
+          if (subOrder.driverName != null &&
+              subOrder.driverName!.trim().isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: JomlaColors.successSoft,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: JomlaColors.success.withValues(alpha: 0.45),
+                ),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.local_shipping_rounded,
+                      size: 18, color: JomlaColors.success),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '🚛 السائق المستلم للشحنة: ${subOrder.driverName} — يظهر موقعه مباشرة على البروجرس',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                        color: JomlaColors.navyDark,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ] else if (latestInvite != null) ...[
             const SizedBox(height: 8),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),

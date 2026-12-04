@@ -88,6 +88,10 @@ class SubOrderModel {
   final String? chequeStatus; // 'proposed' | 'counter_proposed' | 'agreed' | 'cleared' | 'rejected'
   final DateTime? chequeCounterDueDate;
   final String? chequeCounterNote;
+  final String? chequeVerificationStatus; // 'verified' | 'warning' | 'rejected' | 'unverified'
+  final int? chequeVerificationScore;
+  final String? chequeVerificationNotes;
+  final String? driverName;
   final List<OrderItemModel> items;
 
   const SubOrderModel({
@@ -123,6 +127,10 @@ class SubOrderModel {
     this.chequeStatus,
     this.chequeCounterDueDate,
     this.chequeCounterNote,
+    this.chequeVerificationStatus,
+    this.chequeVerificationScore,
+    this.chequeVerificationNotes,
+    this.driverName,
     this.items = const [],
   });
 
@@ -235,6 +243,15 @@ class SubOrderModel {
           : null,
       chequeCounterNote: (parentOrder?['cheque_counter_note'] ??
           json['cheque_counter_note']) as String?,
+      chequeVerificationStatus: (parentOrder?['cheque_verification_status'] ??
+          json['cheque_verification_status']) as String?,
+      chequeVerificationScore:
+          ((parentOrder?['cheque_verification_score'] ??
+                  json['cheque_verification_score']) as num?)
+              ?.toInt(),
+      chequeVerificationNotes: (parentOrder?['cheque_verification_notes'] ??
+          json['cheque_verification_notes']) as String?,
+      driverName: (parentOrder?['driver_name'] ?? json['driver_name']) as String?,
       items: rawItems
           .map((e) => OrderItemModel.fromJson(e as Map<String, dynamic>))
           .toList(),
@@ -265,6 +282,10 @@ class SubOrderModel {
     String? chequeStatus,
     DateTime? chequeCounterDueDate,
     String? chequeCounterNote,
+    String? chequeVerificationStatus,
+    int? chequeVerificationScore,
+    String? chequeVerificationNotes,
+    String? driverName,
   }) {
     return SubOrderModel(
       id: id,
@@ -300,6 +321,13 @@ class SubOrderModel {
       chequeStatus: chequeStatus ?? this.chequeStatus,
       chequeCounterDueDate: chequeCounterDueDate ?? this.chequeCounterDueDate,
       chequeCounterNote: chequeCounterNote ?? this.chequeCounterNote,
+      chequeVerificationStatus:
+          chequeVerificationStatus ?? this.chequeVerificationStatus,
+      chequeVerificationScore:
+          chequeVerificationScore ?? this.chequeVerificationScore,
+      chequeVerificationNotes:
+          chequeVerificationNotes ?? this.chequeVerificationNotes,
+      driverName: driverName ?? this.driverName,
       items: items ?? this.items,
     );
   }
@@ -327,6 +355,9 @@ class MasterOrderModel {
   final String? chequeStatus; // 'proposed' | 'counter_proposed' | 'agreed' | 'cleared' | 'rejected'
   final DateTime? chequeCounterDueDate;
   final String? chequeCounterNote;
+  final String? chequeVerificationStatus;
+  final int? chequeVerificationScore;
+  final String? chequeVerificationNotes;
   final String? driverId;
   final String? driverName;
   final String? driverPhone;
@@ -364,6 +395,9 @@ class MasterOrderModel {
     this.chequeStatus,
     this.chequeCounterDueDate,
     this.chequeCounterNote,
+    this.chequeVerificationStatus,
+    this.chequeVerificationScore,
+    this.chequeVerificationNotes,
     this.driverId,
     this.driverName,
     this.driverPhone,
@@ -562,6 +596,10 @@ class MasterOrderModel {
       chequeStatus: chequeStatus,
       chequeCounterDueDate: chequeCounterDueDate,
       chequeCounterNote: chequeCounterNote,
+      chequeVerificationStatus: json['cheque_verification_status'] as String?,
+      chequeVerificationScore:
+          (json['cheque_verification_score'] as num?)?.toInt(),
+      chequeVerificationNotes: json['cheque_verification_notes'] as String?,
       driverId: json['driver_id'] as String?,
       driverName: json['driver_name'] as String?,
       driverPhone: json['driver_phone'] as String?,
@@ -597,6 +635,13 @@ class MasterOrderModel {
                 chequeStatus: chequeStatus,
                 chequeCounterDueDate: chequeCounterDueDate,
                 chequeCounterNote: chequeCounterNote,
+                chequeVerificationStatus:
+                    json['cheque_verification_status'] as String?,
+                chequeVerificationScore:
+                    (json['cheque_verification_score'] as num?)?.toInt(),
+                chequeVerificationNotes:
+                    json['cheque_verification_notes'] as String?,
+                driverName: json['driver_name'] as String?,
               ))
           .toList(),
     );
@@ -635,6 +680,9 @@ class MasterOrderModel {
       chequeStatus: chequeStatus,
       chequeCounterDueDate: chequeCounterDueDate,
       chequeCounterNote: chequeCounterNote,
+      chequeVerificationStatus: chequeVerificationStatus,
+      chequeVerificationScore: chequeVerificationScore,
+      chequeVerificationNotes: chequeVerificationNotes,
       driverId: driverId ?? this.driverId,
       driverName: driverName ?? this.driverName,
       driverPhone: driverPhone ?? this.driverPhone,

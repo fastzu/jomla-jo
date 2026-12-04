@@ -14,6 +14,7 @@ class NotificationsScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
     final items = state.notifications;
+    final companyInvites = state.pendingCompanyInvitesForMe;
 
     return Scaffold(
       appBar: AppBar(
@@ -44,7 +45,7 @@ class NotificationsScreen extends StatelessWidget {
             ),
         ],
       ),
-      body: items.isEmpty
+      body: (items.isEmpty && companyInvites.isEmpty)
           ? Center(
               child: Padding(
                 padding: const EdgeInsets.all(24),
@@ -76,10 +77,119 @@ class NotificationsScreen extends StatelessWidget {
             )
           : ListView.separated(
               padding: const EdgeInsets.all(16),
-              itemCount: items.length,
+              itemCount: items.length + companyInvites.length,
               separatorBuilder: (_, _) => const SizedBox(height: 10),
               itemBuilder: (context, index) {
-                final n = items[index];
+                if (index < companyInvites.length) {
+                  final inv = companyInvites[index];
+                  return Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 780),
+                      child: JomlaCard(
+                        color: JomlaColors.iceTint,
+                        border: Border.all(
+                          color: JomlaColors.oceanBlue,
+                          width: 1.5,
+                        ),
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Row(
+                              children: [
+                                const CircleAvatar(
+                                  backgroundColor: JomlaColors.navyDark,
+                                  child: Icon(Icons.local_shipping_rounded,
+                                      color: JomlaColors.skyBlue),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        '🚛 دعوة انضمام كسائق لشركة: ${inv.wholesalerName}',
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w900,
+                                          fontSize: 14.5,
+                                          color: JomlaColors.navyDark,
+                                        ),
+                                      ),
+                                      const Text(
+                                        'عند القبول ستنضم لفريق توصيل الشركة وتفتح لك لوحة سائق الشاحنة لاستلام الطلبات وبث موقعك.',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: JomlaColors.textSecondary,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [
+                                ElevatedButton.icon(
+                                  onPressed: () async {
+                                    final err = await state
+                                        .driverRespondCompanyInvite(
+                                      linkId: inv.id,
+                                      accept: true,
+                                    );
+                                    if (!context.mounted) return;
+                                    if (err == null) {
+                                      JomlaToast.success(
+                                        context,
+                                        'تم قبول الدعوة والانضمام لفريق ${inv.wholesalerName} ✓',
+                                      );
+                                    } else {
+                                      JomlaToast.error(context, err);
+                                    }
+                                  },
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: JomlaColors.success,
+                                    foregroundColor: Colors.white,
+                                  ),
+                                  icon: const Icon(Icons.check_circle_rounded,
+                                      size: 17),
+                                  label: const Text('قبول الانضمام كسائق ✓'),
+                                ),
+                                OutlinedButton.icon(
+                                  onPressed: () async {
+                                    final err = await state
+                                        .driverRespondCompanyInvite(
+                                      linkId: inv.id,
+                                      accept: false,
+                                    );
+                                    if (!context.mounted) return;
+                                    if (err == null) {
+                                      JomlaToast.info(
+                                          context, 'تم رفض دعوة الشركة.');
+                                    } else {
+                                      JomlaToast.error(context, err);
+                                    }
+                                  },
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: JomlaColors.danger,
+                                  ),
+                                  icon: const Icon(Icons.cancel_outlined,
+                                      size: 17),
+                                  label: const Text('رفض'),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                }
+
+                final n = items[index - companyInvites.length];
                 final isDiscount = n.type == 'discount' ||
                     (n.couponCode != null && n.couponCode!.isNotEmpty);
                 final color = isDiscount

@@ -54,6 +54,7 @@ class AppState extends ChangeNotifier {
   List<AdBannerModel> _adBanners = [];
   List<UserProfile> _drivers = [];
   List<DriverInvitationModel> _driverInvitations = [];
+  List<CompanyDriverLinkModel> _companyDriverLinks = [];
   AppSettingsModel _appSettings = const AppSettingsModel();
 
   // Storefront filters
@@ -143,6 +144,33 @@ class AppState extends ChangeNotifier {
 
   List<DriverInvitationModel> invitationsForOrder(String orderId) {
     return _driverInvitations.where((inv) => inv.orderId == orderId).toList();
+  }
+
+  /// Company-linked private drivers for the current wholesaler (or all for admin).
+  List<CompanyDriverLinkModel> get myCompanyDrivers {
+    final uid = _currentProfile?.id;
+    if (uid == null) return [];
+    if (isAdmin) return List.unmodifiable(_companyDriverLinks);
+    return _companyDriverLinks
+        .where((l) => l.wholesalerId == uid)
+        .toList();
+  }
+
+  /// Pending invitations sent BY companies asking the logged-in user to join as their driver!
+  List<CompanyDriverLinkModel> get pendingCompanyInvitesForMe {
+    final uid = _currentProfile?.id;
+    if (uid == null) return [];
+    return _companyDriverLinks
+        .where((l) => l.driverId == uid && l.isPending)
+        .toList();
+  }
+
+  /// Accepted driver IDs belonging to the current wholesaler's private fleet.
+  Set<String> get myAcceptedCompanyDriverIds {
+    return myCompanyDrivers
+        .where((l) => l.isAccepted)
+        .map((l) => l.driverId)
+        .toSet();
   }
 
   AppSettingsModel get appSettings => _appSettings;
@@ -501,6 +529,13 @@ class AppState extends ChangeNotifier {
             if (kDebugMode) debugPrint('fetchDriverInvitations error: $e');
             return _driverInvitations;
           }),
+          _supabase
+              .fetchCompanyDriverLinks()
+              .then((v) => _companyDriverLinks = v)
+              .catchError((e) {
+            if (kDebugMode) debugPrint('fetchCompanyDriverLinks error: $e');
+            return _companyDriverLinks;
+          }),
         ]);
       } else if (_currentProfile?.isWholesaler == true) {
         final uid = _currentProfile!.id;
@@ -558,6 +593,13 @@ class AppState extends ChangeNotifier {
             if (kDebugMode) debugPrint('fetchDriverInvitations error: $e');
             return _driverInvitations;
           }),
+          _supabase
+              .fetchCompanyDriverLinks()
+              .then((v) => _companyDriverLinks = v)
+              .catchError((e) {
+            if (kDebugMode) debugPrint('fetchCompanyDriverLinks error: $e');
+            return _companyDriverLinks;
+          }),
         ]);
       } else if (_currentProfile != null) {
         final uid = _currentProfile!.id;
@@ -588,6 +630,13 @@ class AppState extends ChangeNotifier {
               if (kDebugMode) debugPrint('fetchDriverInvitations error: $e');
               return _driverInvitations;
             }),
+          _supabase
+              .fetchCompanyDriverLinks()
+              .then((v) => _companyDriverLinks = v)
+              .catchError((e) {
+            if (kDebugMode) debugPrint('fetchCompanyDriverLinks error: $e');
+            return _companyDriverLinks;
+          }),
         ]);
         _wholesalerSubOrders = [];
         _payoutRequests = [];
@@ -665,6 +714,8 @@ class AppState extends ChangeNotifier {
       onInvitationsChanged: () async {
         try {
           _driverInvitations = await _supabase.fetchDriverInvitations();
+          _companyDriverLinks = await _supabase.fetchCompanyDriverLinks();
+          _drivers = await _supabase.fetchActiveDrivers();
           _orders = await _supabase.fetchOrders();
           notifyListeners();
         } catch (e) {
@@ -1155,6 +1206,9 @@ class AppState extends ChangeNotifier {
     String? chequeBankName,
     String? chequeNumber,
     String? chequeNotes,
+    String? chequeVerificationStatus,
+    int? chequeVerificationScore,
+    String? chequeVerificationNotes,
   }) async {
     if (_isLoading || _currentProfile == null || !canProceedToCheckout) {
       return null;
@@ -1206,6 +1260,17 @@ class AppState extends ChangeNotifier {
         chequeNumber: chequeNumber,
         chequeNotes: chequeNotes,
       );
+
+      if (paymentMethod == 'cheque' &&
+          chequeVerificationStatus != null &&
+          chequeVerificationScore != null) {
+        await _supabase.saveOrderChequeVerification(
+          orderId: created.id,
+          status: chequeVerificationStatus,
+          score: chequeVerificationScore,
+          notes: chequeVerificationNotes ?? '',
+        );
+      }
 
       // For PayTabs MEPS card orders, do NOT clear the cart or confirm the order
       // until payment_status is verified as 'paid' by the payment webhook.
@@ -1919,6 +1984,61 @@ class AppState extends ChangeNotifier {
         'تعذر تسجيل ردك على دعوة التوصيل.',
       );
     }
+  }
+
+  Future<String?> wholesalerInviteCompanyDriver(String emailOrPhone) async {
+    try {
+      await _supabase.wholesalerInviteCompanyDriver(emailOrPhone);
+      _companyDriverLinks = await _supabase.fetchCompanyDriverLinks();
+      notifyListeners();
+      return null;
+    } catch (e) {
+      if (kDebugMode) debugPrint('wholesalerInviteCompanyDriver error: $e');
+      final raw = e.toString();
+      if (raw.contains('لم يتم العثور') || raw.contains('لنفسك') || raw.contains('موقوف')) {
+        final match = RegExp(r'message:\s*([^,\}]+)').firstMatch(raw);
+        if (match != null) return match.group(1)!.trim();
+      }
+      return SecurityValidator.safeUserError(
+        e,
+        'تعذر إرسال الدعوة. تأكد من الإيميل/رقم الهاتف ومن تشغيل آخر نسخة من supabase_production_setup.sql.',
+      );
+    }
+  }
+
+  Future<String?> driverRespondCompanyInvite({
+    required String linkId,
+    required bool accept,
+  }) async {
+    try {
+      await _supabase.driverRespondCompanyInvite(
+        linkId: linkId,
+        accept: accept,
+      );
+      await _loadLiveSupabaseData();
+      notifyListeners();
+      return null;
+    } catch (e) {
+      if (kDebugMode) debugPrint('driverRespondCompanyInvite error: $e');
+      return SecurityValidator.safeUserError(
+        e,
+        'تعذر تسجيل ردك على دعوة الشركة.',
+      );
+    }
+  }
+
+  Future<Map<String, dynamic>?> verifyDocumentViaAi({
+    required String docType,
+    required Uint8List bytes,
+    String? expectedBank,
+    DateTime? expectedDueDate,
+  }) {
+    return _supabase.verifyDocumentViaAi(
+      docType: docType,
+      bytes: bytes,
+      expectedBank: expectedBank,
+      expectedDueDate: expectedDueDate,
+    );
   }
 
   Future<String?> wholesalerOfferReplacement({
