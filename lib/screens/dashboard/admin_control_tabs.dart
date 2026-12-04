@@ -426,6 +426,38 @@ class _AdminOverviewAndSettingsTabState
                         },
                       ),
                       const SizedBox(height: 10),
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: JomlaColors.iceTint,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: JomlaColors.oceanBlue.withValues(alpha: 0.25),
+                          ),
+                        ),
+                        child: const Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(Icons.aspect_ratio_rounded,
+                                size: 18, color: JomlaColors.oceanBlue),
+                            SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'المقاسات المثالية للفريم:\n'
+                                '• للهاتف والكمبيوتر (الأفضل): 1920×1080 أو 1280×720 (نسبة 16:9 أفقي)\n'
+                                '• بنر عريض للكمبيوتر: 1920×740 أو 1600×620 (نسبة 2.6:1)\n'
+                                '• صيغة الفيديو الموصى بها: MP4 (H.264 + AAC) بمدة 10 ثواني (يعمل تلقائياً بصمت مع زر كتم/تشغيل الصوت).',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: JomlaColors.navyDark,
+                                  height: 1.45,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 10),
                       Wrap(
                         spacing: 8,
                         runSpacing: 8,

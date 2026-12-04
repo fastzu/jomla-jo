@@ -127,8 +127,13 @@ class _AdBannerCarouselState extends State<AdBannerCarousel> {
 
     return LayoutBuilder(
       builder: (context, constraints) {
+        final availableWidth = (constraints.maxWidth - 32).clamp(260.0, 1400.0);
         final isWide = constraints.maxWidth >= 700;
-        final bannerHeight = isWide ? 240.0 : 178.0;
+        // Mobile: exact 16:9 (matches 1920x1080 / 1280x720 with zero crop).
+        // Desktop/Web: balanced wide banner (~2.6:1, clamped 260..340px).
+        final bannerHeight = isWide
+            ? (availableWidth / 2.6).clamp(260.0, 340.0)
+            : (availableWidth / (16 / 9)).clamp(175.0, 260.0);
 
         return Padding(
           padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
@@ -420,7 +425,8 @@ class _AdSlideContentState extends State<_AdSlideContent> {
     if (kIsWeb) return true;
     return defaultTargetPlatform == TargetPlatform.android ||
         defaultTargetPlatform == TargetPlatform.iOS ||
-        defaultTargetPlatform == TargetPlatform.macOS;
+        defaultTargetPlatform == TargetPlatform.macOS ||
+        defaultTargetPlatform == TargetPlatform.windows;
   }
 
   @override
@@ -450,7 +456,10 @@ class _AdSlideContentState extends State<_AdSlideContent> {
         setState(() => _videoError = true);
         return;
       }
-      final ctrl = VideoPlayerController.networkUrl(uri);
+      final ctrl = VideoPlayerController.networkUrl(
+        uri,
+        videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
+      );
       _videoController = ctrl;
       await ctrl.initialize();
       await ctrl.setLooping(true);
@@ -459,9 +468,13 @@ class _AdSlideContentState extends State<_AdSlideContent> {
         await ctrl.play();
       }
       if (mounted) {
-        setState(() => _videoReady = true);
+        setState(() {
+          _videoError = false;
+          _videoReady = true;
+        });
       }
-    } catch (_) {
+    } catch (e) {
+      if (kDebugMode) debugPrint('AdBanner video init error: $e');
       if (mounted) {
         setState(() => _videoError = true);
       }
@@ -549,46 +562,68 @@ class _AdSlideContentState extends State<_AdSlideContent> {
         );
       }
 
-      return Stack(
-        fit: StackFit.expand,
-        children: [
-          Container(color: Colors.black),
-          FittedBox(
-            fit: BoxFit.cover,
-            clipBehavior: Clip.hardEdge,
-            child: SizedBox(
-              width: _videoController!.value.size.width > 0
-                  ? _videoController!.value.size.width
-                  : 16,
-              height: _videoController!.value.size.height > 0
-                  ? _videoController!.value.size.height
-                  : 9,
-              child: VideoPlayer(_videoController!),
-            ),
-          ),
-          Positioned(
-            top: 20,
-            left: 12,
-            child: Material(
-              color: Colors.black.withValues(alpha: 0.55),
-              shape: const CircleBorder(),
-              child: InkWell(
-                customBorder: const CircleBorder(),
-                onTap: _toggleMute,
-                child: Padding(
-                  padding: const EdgeInsets.all(7),
-                  child: Icon(
-                    _muted
-                        ? Icons.volume_off_rounded
-                        : Icons.volume_up_rounded,
-                    color: Colors.white,
-                    size: 18,
+      return LayoutBuilder(
+        builder: (context, constraints) {
+          final vSize = _videoController!.value.size;
+          final vWidth = vSize.width > 0 ? vSize.width : 16.0;
+          final vHeight = vSize.height > 0 ? vSize.height : 9.0;
+          final videoAspect = vWidth / vHeight;
+          final containerAspect = constraints.maxHeight > 0
+              ? constraints.maxWidth / constraints.maxHeight
+              : 16 / 9;
+          // Cover edge-to-edge when aspect ratios are reasonably close;
+          // otherwise contain nicely on a dark navy backdrop so no text/subject is cropped!
+          final fitMode = (containerAspect / videoAspect) > 1.45 ||
+                  (videoAspect / containerAspect) > 1.45
+              ? BoxFit.contain
+              : BoxFit.cover;
+
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              Container(
+                decoration: const BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [Color(0xFF061121), JomlaColors.navyDark],
+                    begin: Alignment.topRight,
+                    end: Alignment.bottomLeft,
                   ),
                 ),
               ),
-            ),
-          ),
-        ],
+              FittedBox(
+                fit: fitMode,
+                clipBehavior: Clip.hardEdge,
+                child: SizedBox(
+                  width: vWidth,
+                  height: vHeight,
+                  child: VideoPlayer(_videoController!),
+                ),
+              ),
+              Positioned(
+                top: 20,
+                left: 12,
+                child: Material(
+                  color: Colors.black.withValues(alpha: 0.55),
+                  shape: const CircleBorder(),
+                  child: InkWell(
+                    customBorder: const CircleBorder(),
+                    onTap: _toggleMute,
+                    child: Padding(
+                      padding: const EdgeInsets.all(7),
+                      child: Icon(
+                        _muted
+                            ? Icons.volume_off_rounded
+                            : Icons.volume_up_rounded,
+                        color: Colors.white,
+                        size: 18,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
       );
     }
 
