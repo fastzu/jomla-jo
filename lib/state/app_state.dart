@@ -11,6 +11,7 @@ import '../models/app_settings.dart';
 import '../models/cart_item.dart';
 import '../models/category.dart';
 import '../models/discount_coupon.dart';
+import '../models/driver_invitation.dart';
 import '../models/notification_model.dart';
 import '../models/order.dart';
 import '../models/product.dart';
@@ -28,6 +29,7 @@ class AppState extends ChangeNotifier {
   StreamSubscription<AuthState>? _authSub;
   RealtimeChannel? _notifChannel;
   RealtimeChannel? _ordersChannel;
+  RealtimeChannel? _invitationsChannel;
   String? _subscribedNotifUserId;
   void Function(AppNotificationModel notification)? onIncomingNotification;
 
@@ -50,6 +52,8 @@ class AppState extends ChangeNotifier {
   List<AppNotificationModel> _notifications = [];
   List<DiscountCouponModel> _discountCoupons = [];
   List<AdBannerModel> _adBanners = [];
+  List<UserProfile> _drivers = [];
+  List<DriverInvitationModel> _driverInvitations = [];
   AppSettingsModel _appSettings = const AppSettingsModel();
 
   // Storefront filters
@@ -122,6 +126,24 @@ class AppState extends ChangeNotifier {
 
   List<AdBannerModel> get activeAdBanners =>
       _adBanners.where((a) => a.isActive).toList();
+
+  List<UserProfile> get availableDrivers => List.unmodifiable(_drivers);
+
+  List<DriverInvitationModel> get driverInvitations =>
+      List.unmodifiable(_driverInvitations);
+
+  List<DriverInvitationModel> get pendingDriverInvitationsForMe {
+    final uid = _currentProfile?.id;
+    if (uid == null) return [];
+    return _driverInvitations
+        .where((inv) =>
+            inv.isPending && (isAdmin || inv.driverId == uid))
+        .toList();
+  }
+
+  List<DriverInvitationModel> invitationsForOrder(String orderId) {
+    return _driverInvitations.where((inv) => inv.orderId == orderId).toList();
+  }
 
   AppSettingsModel get appSettings => _appSettings;
 
@@ -465,6 +487,20 @@ class AppState extends ChangeNotifier {
             if (kDebugMode) debugPrint('fetchNotifications error: $e');
             return _notifications;
           }),
+          _supabase
+              .fetchActiveDrivers()
+              .then((v) => _drivers = v)
+              .catchError((e) {
+            if (kDebugMode) debugPrint('fetchActiveDrivers error: $e');
+            return _drivers;
+          }),
+          _supabase
+              .fetchDriverInvitations()
+              .then((v) => _driverInvitations = v)
+              .catchError((e) {
+            if (kDebugMode) debugPrint('fetchDriverInvitations error: $e');
+            return _driverInvitations;
+          }),
         ]);
       } else if (_currentProfile?.isWholesaler == true) {
         final uid = _currentProfile!.id;
@@ -508,6 +544,20 @@ class AppState extends ChangeNotifier {
             if (kDebugMode) debugPrint('fetchNotifications error: $e');
             return _notifications;
           }),
+          _supabase
+              .fetchActiveDrivers()
+              .then((v) => _drivers = v)
+              .catchError((e) {
+            if (kDebugMode) debugPrint('fetchActiveDrivers error: $e');
+            return _drivers;
+          }),
+          _supabase
+              .fetchDriverInvitations()
+              .then((v) => _driverInvitations = v)
+              .catchError((e) {
+            if (kDebugMode) debugPrint('fetchDriverInvitations error: $e');
+            return _driverInvitations;
+          }),
         ]);
       } else if (_currentProfile != null) {
         final uid = _currentProfile!.id;
@@ -530,10 +580,22 @@ class AppState extends ChangeNotifier {
             if (kDebugMode) debugPrint('fetchNotifications error: $e');
             return _notifications;
           }),
+          if (_currentProfile!.isDriver)
+            _supabase
+                .fetchDriverInvitations()
+                .then((v) => _driverInvitations = v)
+                .catchError((e) {
+              if (kDebugMode) debugPrint('fetchDriverInvitations error: $e');
+              return _driverInvitations;
+            }),
         ]);
         _wholesalerSubOrders = [];
         _payoutRequests = [];
         _commissionPayments = [];
+        if (!_currentProfile!.isDriver) {
+          _drivers = [];
+          _driverInvitations = [];
+        }
       }
       if (_currentProfile != null) {
         await _ensureNotificationsSubscription(_currentProfile!.id);
@@ -598,6 +660,18 @@ class AppState extends ChangeNotifier {
         }
       },
     );
+    _invitationsChannel = _supabase.subscribeToDriverInvitations(
+      userId: userId,
+      onInvitationsChanged: () async {
+        try {
+          _driverInvitations = await _supabase.fetchDriverInvitations();
+          _orders = await _supabase.fetchOrders();
+          notifyListeners();
+        } catch (e) {
+          if (kDebugMode) debugPrint('Realtime invitations refresh error: $e');
+        }
+      },
+    );
   }
 
   Future<void> _stopNotificationsSubscription() async {
@@ -608,6 +682,10 @@ class AppState extends ChangeNotifier {
     if (_ordersChannel != null) {
       await _supabase.unsubscribeChannel(_ordersChannel!);
       _ordersChannel = null;
+    }
+    if (_invitationsChannel != null) {
+      await _supabase.unsubscribeChannel(_invitationsChannel!);
+      _invitationsChannel = null;
     }
     _subscribedNotifUserId = null;
   }
@@ -1778,6 +1856,67 @@ class AppState extends ChangeNotifier {
       return SecurityValidator.safeUserError(
         e,
         'تعذر تأكيد تسليم الشحنة.',
+      );
+    }
+  }
+
+  // ---- Driver Assignment Invitations (Invite -> Driver Accepts / Rejects) ----
+
+  Future<String?> inviteDriverToOrder({
+    required String orderId,
+    required String driverId,
+    String? note,
+    String? subOrderId,
+  }) async {
+    try {
+      await _supabase.inviteDriverToOrder(
+        orderId: orderId,
+        driverId: driverId,
+        note: note,
+        subOrderId: subOrderId,
+      );
+      _driverInvitations = await _supabase.fetchDriverInvitations();
+      notifyListeners();
+      return null;
+    } catch (e) {
+      if (kDebugMode) debugPrint('inviteDriverToOrder error: $e');
+      return SecurityValidator.safeUserError(
+        e,
+        'تعذر إرسال دعوة تعيين السائق. تأكد من تشغيل آخر تحديث لملف supabase_production_setup.sql.',
+      );
+    }
+  }
+
+  Future<String?> driverRespondInvitation({
+    required String invitationId,
+    required bool accept,
+    double? lat,
+    double? lng,
+  }) async {
+    try {
+      await _supabase.driverRespondInvitation(
+        invitationId: invitationId,
+        accept: accept,
+        lat: lat,
+        lng: lng,
+      );
+      final idx = _driverInvitations.indexWhere((i) => i.id == invitationId);
+      if (idx != -1) {
+        _driverInvitations[idx] = _driverInvitations[idx].copyWith(
+          status: accept ? 'accepted' : 'rejected',
+          respondedAt: DateTime.now(),
+        );
+      }
+      if (accept) {
+        _orders = await _supabase.fetchOrders();
+      }
+      notifyListeners();
+      return null;
+    } catch (e) {
+      if (kDebugMode) debugPrint('driverRespondInvitation error: $e');
+      return SecurityValidator.safeUserError(
+        e,
+        'تعذر تسجيل ردك على دعوة التوصيل.',
       );
     }
   }

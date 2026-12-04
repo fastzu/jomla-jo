@@ -11,6 +11,7 @@ import '../../models/profile.dart';
 import '../../models/wallet.dart';
 import '../../state/app_state.dart';
 import '../../widgets/animated_containers.dart';
+import '../../widgets/assign_driver_dialog.dart';
 import '../documents/invoice_preview_screen.dart';
 import 'admin_control_tabs.dart';
 
@@ -1147,7 +1148,9 @@ class _AdminOrderCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final state = context.read<AppState>();
+    final state = context.watch<AppState>();
+    final orderInvites = state.invitationsForOrder(order.id);
+    final latestInvite = orderInvites.isNotEmpty ? orderInvites.first : null;
 
     return JomlaCard(
       child: Column(
@@ -1235,6 +1238,27 @@ class _AdminOrderCard extends StatelessWidget {
                 spacing: 8,
                 runSpacing: 8,
                 children: [
+                  if (order.deliveryMethod == 'delivery' &&
+                      order.status != 'delivered' &&
+                      order.status != 'cancelled')
+                    ElevatedButton.icon(
+                      onPressed: () => AssignDriverInvitationDialog.show(
+                        context,
+                        orderId: order.id,
+                        orderNumber: order.orderNumber,
+                        shippingCity: order.shippingCity ?? 'عمّان',
+                      ),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: JomlaColors.navyDark,
+                        foregroundColor: Colors.white,
+                      ),
+                      icon: const Icon(Icons.local_shipping_rounded, size: 17),
+                      label: Text(
+                        latestInvite != null
+                            ? 'تعيين سائق (${latestInvite.statusLabelAr})'
+                            : 'تعيين سائق (إرسال دعوة)',
+                      ),
+                    ),
                   if (order.effectiveGoogleMapsUrl != null)
                     OutlinedButton.icon(
                       onPressed: () => launchUrl(

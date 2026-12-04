@@ -206,6 +206,25 @@ create table if not exists public.ad_banners (
 
 alter table public.ad_banners enable row level security;
 
+-- جدول دعوات تعيين السائقين للشحنات (إرسال دعوة للسائق — يقبلها أو يرفضها)
+create table if not exists public.driver_invitations (
+  id uuid default uuid_generate_v4() primary key,
+  order_id uuid references public.orders(id) on delete cascade not null,
+  sub_order_id uuid references public.sub_orders(id) on delete set null,
+  driver_id uuid references public.profiles(id) on delete cascade not null,
+  invited_by uuid references public.profiles(id) on delete set null,
+  invited_by_name text not null default '',
+  order_number text not null default '',
+  shipping_city text not null default 'عمّان',
+  shipping_address text,
+  note text,
+  status text not null default 'pending' check (status in ('pending', 'accepted', 'rejected', 'cancelled')),
+  created_at timestamp with time zone default timezone('utc'::text, now()) not null,
+  responded_at timestamp with time zone
+);
+
+alter table public.driver_invitations enable row level security;
+
 -- جدول الإشعارات الفورية (مربوط مع Supabase Realtime + إشعارات الهاتف)
 create table if not exists public.notifications (
   id uuid default uuid_generate_v4() primary key,
@@ -233,6 +252,12 @@ begin
     where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'orders'
   ) then
     alter publication supabase_realtime add table public.orders;
+  end if;
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'driver_invitations'
+  ) then
+    alter publication supabase_realtime add table public.driver_invitations;
   end if;
 exception when others then
   null;
@@ -2146,6 +2171,181 @@ $$;
 revoke all on function public.driver_mark_delivered(uuid) from public;
 grant execute on function public.driver_mark_delivered(uuid) to authenticated;
 
+-- إرسال دعوة تعيين سائق (من الأدمن أو تاجر الجملة) + قبول/رفض الدعوة من السائق
+create or replace function public.invite_driver_to_order(
+  p_order_id uuid,
+  p_driver_id uuid,
+  p_note text default null,
+  p_sub_order_id uuid default null
+)
+returns uuid
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_inviter record;
+  v_driver record;
+  v_order record;
+  v_inv_id uuid;
+begin
+  if v_uid is null then
+    raise exception 'Authentication required';
+  end if;
+
+  if not public.is_admin() and not public.is_wholesaler_of_order(p_order_id) then
+    raise exception 'Only admin or wholesaler of this order can invite a driver';
+  end if;
+
+  select id, full_name, business_name into v_inviter from public.profiles where id = v_uid;
+  select id, full_name, role, is_suspended into v_driver from public.profiles where id = p_driver_id;
+
+  if not found or v_driver.role <> 'driver' or coalesce(v_driver.is_suspended, false) = true then
+    raise exception 'Selected user is not an active driver';
+  end if;
+
+  select id, order_number, shipping_city, shipping_address, status
+  into v_order
+  from public.orders
+  where id = p_order_id;
+
+  if not found or v_order.status in ('delivered', 'cancelled') then
+    raise exception 'Order is not eligible for driver invitation';
+  end if;
+
+  -- إلغاء أي دعوة سابقة معلّقة لنفس السائق على نفس الطلب
+  update public.driver_invitations
+  set status = 'cancelled', responded_at = now()
+  where order_id = p_order_id and driver_id = p_driver_id and status = 'pending';
+
+  insert into public.driver_invitations (
+    order_id, sub_order_id, driver_id, invited_by, invited_by_name,
+    order_number, shipping_city, shipping_address, note, status
+  ) values (
+    p_order_id,
+    p_sub_order_id,
+    p_driver_id,
+    v_uid,
+    coalesce(nullif(trim(v_inviter.business_name), ''), nullif(trim(v_inviter.full_name), ''), 'إدارة جُملة'),
+    v_order.order_number,
+    coalesce(v_order.shipping_city, 'عمّان'),
+    v_order.shipping_address,
+    left(nullif(trim(coalesce(p_note, '')), ''), 250),
+    'pending'
+  )
+  returning id into v_inv_id;
+
+  insert into public.notifications (user_id, title, body, type)
+  values (
+    p_driver_id,
+    '🚛 دعوة توصيل شحنة جديدة #' || v_order.order_number,
+    'تمت دعوتك لتوصيل طلب إلى ' || coalesce(v_order.shipping_city, 'عمّان') || '. افتح تبويب التوصيل لقبول الدعوة أو رفضها.',
+    'order'
+  );
+
+  return v_inv_id;
+end;
+$$;
+
+revoke all on function public.invite_driver_to_order(uuid, uuid, text, uuid) from public;
+grant execute on function public.invite_driver_to_order(uuid, uuid, text, uuid) to authenticated;
+
+create or replace function public.driver_respond_invitation(
+  p_invitation_id uuid,
+  p_accept boolean,
+  p_lat double precision default null,
+  p_lng double precision default null
+)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_inv record;
+  v_driver record;
+  v_order record;
+begin
+  if v_uid is null then
+    raise exception 'Authentication required';
+  end if;
+
+  select * into v_inv
+  from public.driver_invitations
+  where id = p_invitation_id
+  for update;
+
+  if not found or (v_inv.driver_id <> v_uid and not public.is_admin()) then
+    raise exception 'Invitation not found or not authorized';
+  end if;
+  if v_inv.status <> 'pending' then
+    raise exception 'Invitation already responded';
+  end if;
+
+  select id, full_name, phone into v_driver from public.profiles where id = v_inv.driver_id;
+  select id, order_number, retailer_id, status into v_order from public.orders where id = v_inv.order_id for update;
+
+  if p_accept then
+    update public.driver_invitations
+    set status = 'accepted', responded_at = now()
+    where id = p_invitation_id;
+
+    -- إلغاء باقي الدعوات المعلّقة لنفس الطلب تلقائياً
+    update public.driver_invitations
+    set status = 'cancelled', responded_at = now()
+    where order_id = v_inv.order_id and id <> p_invitation_id and status = 'pending';
+
+    update public.orders
+    set
+      driver_id = v_inv.driver_id,
+      driver_name = coalesce(nullif(trim(v_driver.full_name), ''), 'سائق جُملة'),
+      driver_phone = coalesce(v_driver.phone, ''),
+      status = 'shipped',
+      driver_lat = coalesce(p_lat, driver_lat),
+      driver_lng = coalesce(p_lng, driver_lng),
+      driver_location_updated_at = case when p_lat is not null and p_lng is not null then now() else driver_location_updated_at end
+    where id = v_inv.order_id;
+
+    if v_inv.invited_by is not null then
+      insert into public.notifications (user_id, title, body, type)
+      values (
+        v_inv.invited_by,
+        '✅ قبل السائق دعوة توصيل الطلب #' || v_order.order_number,
+        'قبل السائق ' || coalesce(nullif(trim(v_driver.full_name), ''), 'سائق جُملة') || ' الشحنة وانطلق للتوصيل.',
+        'order'
+      );
+    end if;
+
+    insert into public.notifications (user_id, title, body, type)
+    values (
+      v_order.retailer_id,
+      '🚛 شحنتك #' || v_order.order_number || ' في الطريق إليك!',
+      'استلم السائق ' || coalesce(nullif(trim(v_driver.full_name), ''), 'سائق جُملة') || ' شحنتك ويمكنك تتبع موقع الشاحنة مباشرة من الرئيسية.',
+      'order'
+    );
+  else
+    update public.driver_invitations
+    set status = 'rejected', responded_at = now()
+    where id = p_invitation_id;
+
+    if v_inv.invited_by is not null then
+      insert into public.notifications (user_id, title, body, type)
+      values (
+        v_inv.invited_by,
+        '❌ اعتذر السائق عن الطلب #' || v_order.order_number,
+        'رفض السائق ' || coalesce(nullif(trim(v_driver.full_name), ''), 'السائق') || ' دعوة التوصيل. يمكنك تعيين سائق آخر من اللوحة.',
+        'order'
+      );
+    end if;
+  end if;
+end;
+$$;
+
+revoke all on function public.driver_respond_invitation(uuid, boolean, double precision, double precision) from public;
+grant execute on function public.driver_respond_invitation(uuid, boolean, double precision, double precision) to authenticated;
+
 create or replace function public.validate_discount_coupon(
   p_code text,
   p_subtotal numeric,
@@ -2311,6 +2511,7 @@ grant select on public.commission_payments to authenticated;
 grant select on public.user_subscriptions to authenticated;
 grant select on public.app_settings to anon, authenticated;
 grant select on public.ad_banners to anon, authenticated;
+grant select on public.driver_invitations to authenticated;
 grant select, update, delete on public.notifications to authenticated;
 grant select on public.discount_coupons to authenticated;
 
@@ -2327,6 +2528,7 @@ on public.profiles for select
 using (
   auth.uid() = id
   or (role = 'wholesaler' and is_verified = true)
+  or (role = 'driver' and coalesce(is_suspended, false) = false and auth.uid() is not null)
   or public.is_admin()
 );
 
@@ -2465,6 +2667,16 @@ drop policy if exists "Ad banners public read" on public.ad_banners;
 create policy "Ad banners public read"
 on public.ad_banners for select
 using (is_active = true or public.is_admin());
+
+drop policy if exists "Driver invitations select policy" on public.driver_invitations;
+create policy "Driver invitations select policy"
+on public.driver_invitations for select
+using (
+  auth.uid() = driver_id
+  or auth.uid() = invited_by
+  or public.is_wholesaler_of_order(order_id)
+  or public.is_admin()
+);
 
 drop policy if exists "Notifications own read" on public.notifications;
 drop policy if exists "Notifications own update" on public.notifications;

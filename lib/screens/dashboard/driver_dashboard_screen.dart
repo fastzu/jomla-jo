@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/jod_formatter.dart';
+import '../../models/driver_invitation.dart';
 import '../../models/order.dart';
 import '../../state/app_state.dart';
 import '../../widgets/animated_containers.dart';
@@ -11,10 +12,10 @@ import '../../widgets/jomla_toast.dart';
 import '../../widgets/map_location_picker.dart';
 
 /// Delivery Truck Driver Portal:
-/// - Claim ready wholesale delivery orders (`driver_pickup_order`)
-/// - Broadcast live truck GPS coordinates on Google Maps (`driver_update_location`)
-///   so customers immediately see the truck moving on their Home order progress tracker!
-/// - Confirm delivery (`driver_mark_delivered`)
+/// 1) Incoming Driver Invitations (Accept / Reject) sent by Admin or Wholesaler
+/// 2) Ready wholesale delivery orders (`driver_pickup_order`)
+/// 3) Active shipments with live GPS broadcast on Google Maps (`driver_update_location`)
+/// 4) Completed deliveries history
 class DriverDashboardScreen extends StatefulWidget {
   const DriverDashboardScreen({super.key});
 
@@ -29,13 +30,56 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 3, vsync: this);
+    _tabController = TabController(length: 4, vsync: this);
   }
 
   @override
   void dispose() {
     _tabController.dispose();
     super.dispose();
+  }
+
+  Future<void> _respondInvitation(
+    DriverInvitationModel inv, {
+    required bool accept,
+  }) async {
+    double? lat;
+    double? lng;
+    if (accept) {
+      final picked = await showDialog<PickedMapLocation>(
+        context: context,
+        builder: (_) => MapLocationPickerDialog(
+          governorate: inv.shippingCity,
+        ),
+      );
+      if (!mounted) return;
+      lat = picked?.latitude ?? 31.9539;
+      lng = picked?.longitude ?? 35.9106;
+    }
+
+    final err = await context.read<AppState>().driverRespondInvitation(
+          invitationId: inv.id,
+          accept: accept,
+          lat: lat,
+          lng: lng,
+        );
+    if (!mounted) return;
+    if (err == null) {
+      if (accept) {
+        JomlaToast.success(
+          context,
+          'تم قبول دعوة الطلب #${inv.orderNumber} وبث موقع الشاحنة للعميل ✓',
+        );
+        _tabController.animateTo(2);
+      } else {
+        JomlaToast.info(
+          context,
+          'تم رفض دعوة الطلب #${inv.orderNumber} وإبلاغ المرسل.',
+        );
+      }
+    } else {
+      JomlaToast.error(context, err);
+    }
   }
 
   Future<void> _pickupShipment(MasterOrderModel order) async {
@@ -57,7 +101,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
         context,
         'تم استلام الشحنة #${order.orderNumber} وبث موقع الشاحنة للعميل ✓',
       );
-      _tabController.animateTo(1);
+      _tabController.animateTo(2);
     } else {
       JomlaToast.error(context, err);
     }
@@ -152,6 +196,10 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
       );
     }
 
+    final pendingInvites = state.pendingDriverInvitationsForMe;
+    final allMyInvites = state.driverInvitations
+        .where((inv) => state.isAdmin || inv.driverId == profile.id)
+        .toList();
     final available = state.driverAvailableOrders;
     final active = state.driverActiveShipments;
     final completed = state.driverCompletedShipments;
@@ -164,6 +212,14 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
       unselectedLabelColor: JomlaColors.textSecondary,
       indicatorColor: JomlaColors.oceanBlue,
       tabs: [
+        Tab(
+          icon: Badge(
+            isLabelVisible: pendingInvites.isNotEmpty,
+            label: Text('${pendingInvites.length}'),
+            child: const Icon(Icons.mark_email_unread_outlined),
+          ),
+          text: 'الدعوات الواردة (${pendingInvites.length})',
+        ),
         Tab(
           icon: const Icon(Icons.inventory_2_outlined),
           text: 'جاهز للاستلام (${available.length})',
@@ -212,7 +268,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                             ),
                           ),
                           const Text(
-                            'استلم الشحنات وبث موقع الشاحنة مباشرة ليظهر للعميل على شريط تتبع الطلب',
+                            'اقبل أو ارفض دعوات التوصيل وبث موقع الشاحنة مباشرة ليظهر للعميل على البروجرس',
                             style: TextStyle(
                               fontSize: 12,
                               color: JomlaColors.textSecondary,
@@ -222,7 +278,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                       ),
                     ),
                     IconButton.outlined(
-                      tooltip: 'تحديث الشحنات',
+                      tooltip: 'تحديث الشحنات والدعوات',
                       onPressed: () => state.initialize(),
                       icon: const Icon(Icons.refresh_rounded),
                     ),
@@ -240,6 +296,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
       body: TabBarView(
         controller: _tabController,
         children: [
+          _buildInvitationsList(allMyInvites),
           _buildList(
             orders: available,
             emptyMessage: 'لا توجد شحنات جاهزة للاستلام حالياً.',
@@ -257,6 +314,151 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildInvitationsList(List<DriverInvitationModel> invitations) {
+    if (invitations.isEmpty) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(24),
+          child: Text(
+            'لا توجد دعوات تعيين توصيل واردة حالياً.\nعندما يقوم التاجر أو الإدارة بتعيينك على شحنة ستظهر الدعوة هنا للقبول أو الرفض.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: JomlaColors.textSecondary),
+          ),
+        ),
+      );
+    }
+
+    return ListView.separated(
+      padding: const EdgeInsets.all(16),
+      itemCount: invitations.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 12),
+      itemBuilder: (context, index) {
+        final inv = invitations[index];
+        final dateStr = DateFormat('yyyy/MM/dd – HH:mm').format(inv.createdAt);
+
+        return Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 960),
+            child: JomlaCard(
+              border: Border.all(
+                color: inv.isPending
+                    ? JomlaColors.oceanBlue.withValues(alpha: 0.55)
+                    : JomlaColors.border,
+                width: inv.isPending ? 1.5 : 1,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      const CircleAvatar(
+                        backgroundColor: JomlaColors.iceTint,
+                        child: Icon(Icons.local_shipping_rounded,
+                            color: JomlaColors.oceanBlue),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'دعوة توصيل طلب #${inv.orderNumber}',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w900,
+                                fontSize: 15,
+                                color: JomlaColors.navyDark,
+                              ),
+                            ),
+                            Text(
+                              'من: ${inv.invitedByName} • الوجهة: ${inv.shippingCity} • $dateStr',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: JomlaColors.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      StatusPill(
+                        text: inv.statusLabelAr,
+                        color: inv.isAccepted
+                            ? JomlaColors.success
+                            : inv.isRejected
+                                ? JomlaColors.danger
+                                : JomlaColors.warning,
+                      ),
+                    ],
+                  ),
+                  if (inv.shippingAddress != null &&
+                      inv.shippingAddress!.trim().isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      '📍 العنوان: ${inv.shippingAddress}',
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                  if (inv.note != null && inv.note!.trim().isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: JomlaColors.iceTint,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        'ملاحظة المرسل: ${inv.note}',
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: JomlaColors.navyDark,
+                        ),
+                      ),
+                    ),
+                  ],
+                  if (inv.isPending) ...[
+                    const SizedBox(height: 12),
+                    Wrap(
+                      spacing: 10,
+                      runSpacing: 8,
+                      children: [
+                        ElevatedButton.icon(
+                          onPressed: () =>
+                              _respondInvitation(inv, accept: true),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: JomlaColors.success,
+                            foregroundColor: Colors.white,
+                          ),
+                          icon: const Icon(Icons.check_circle_rounded,
+                              size: 18),
+                          label: const Text('قبول الدعوة والانطلاق بالتوصيل'),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: () =>
+                              _respondInvitation(inv, accept: false),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: JomlaColors.danger,
+                            side: BorderSide(
+                              color: JomlaColors.danger.withValues(alpha: 0.6),
+                            ),
+                          ),
+                          icon: const Icon(Icons.cancel_outlined, size: 18),
+                          label: const Text('رفض الدعوة'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -286,7 +488,8 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
         final order = orders[index];
         final dateStr = DateFormat('yyyy/MM/dd – HH:mm').format(order.createdAt);
         final lastLoc = order.driverLocationUpdatedAt != null
-            ? DateFormat('HH:mm:ss').format(order.driverLocationUpdatedAt!.toLocal())
+            ? DateFormat('HH:mm:ss')
+                .format(order.driverLocationUpdatedAt!.toLocal())
             : null;
 
         return Center(

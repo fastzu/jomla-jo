@@ -7,6 +7,7 @@ import '../models/app_settings.dart';
 import '../models/cart_item.dart';
 import '../models/category.dart';
 import '../models/discount_coupon.dart';
+import '../models/driver_invitation.dart';
 import '../models/notification_model.dart';
 import '../models/order.dart';
 import '../models/product.dart';
@@ -186,6 +187,18 @@ class SupabaseService {
         .select()
         .eq('role', 'wholesaler')
         .eq('is_verified', true)
+        .order('created_at', ascending: false);
+    return (res as List)
+        .map((e) => UserProfile.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<List<UserProfile>> fetchActiveDrivers() async {
+    final res = await _client
+        .from('profiles')
+        .select()
+        .eq('role', 'driver')
+        .eq('is_suspended', false)
         .order('created_at', ascending: false);
     return (res as List)
         .map((e) => UserProfile.fromJson(e as Map<String, dynamic>))
@@ -738,6 +751,70 @@ class SupabaseService {
       'driver_mark_delivered',
       params: {'p_order_id': orderId},
     );
+  }
+
+  // ---- Driver Assignment Invitations (Invite -> Accept / Reject) ----
+
+  Future<List<DriverInvitationModel>> fetchDriverInvitations() async {
+    final res = await _client
+        .from('driver_invitations')
+        .select(
+            '*, profiles!driver_invitations_driver_id_fkey(full_name, phone)')
+        .order('created_at', ascending: false);
+    return (res as List)
+        .map((e) => DriverInvitationModel.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<String> inviteDriverToOrder({
+    required String orderId,
+    required String driverId,
+    String? note,
+    String? subOrderId,
+  }) async {
+    final id = await _client.rpc(
+      'invite_driver_to_order',
+      params: {
+        'p_order_id': orderId,
+        'p_driver_id': driverId,
+        'p_note': note,
+        'p_sub_order_id': subOrderId,
+      },
+    ) as String;
+    return id;
+  }
+
+  Future<void> driverRespondInvitation({
+    required String invitationId,
+    required bool accept,
+    double? lat,
+    double? lng,
+  }) async {
+    await _client.rpc(
+      'driver_respond_invitation',
+      params: {
+        'p_invitation_id': invitationId,
+        'p_accept': accept,
+        'p_lat': lat,
+        'p_lng': lng,
+      },
+    );
+  }
+
+  RealtimeChannel subscribeToDriverInvitations({
+    required String userId,
+    required VoidCallback onInvitationsChanged,
+  }) {
+    final channel = _client.channel('driver-invites-$userId');
+    channel
+        .onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: 'driver_invitations',
+          callback: (_) => onInvitationsChanged(),
+        )
+        .subscribe();
+    return channel;
   }
 
   Future<void> wholesalerOfferReplacement({

@@ -8,6 +8,7 @@ import 'package:jomla_jo/core/utils/whatsapp_helper.dart';
 import 'package:jomla_jo/models/ad_banner.dart';
 import 'package:jomla_jo/models/category.dart';
 import 'package:jomla_jo/models/discount_coupon.dart';
+import 'package:jomla_jo/models/driver_invitation.dart';
 import 'package:jomla_jo/models/order.dart';
 import 'package:jomla_jo/models/subscription.dart';
 import 'package:jomla_jo/models/wallet.dart';
@@ -619,6 +620,21 @@ void main() {
       );
       expect(trackedOrder.hasLiveDriverLocation, true);
       expect(trackedOrder.driverGoogleMapsUrl, contains('31.953900,35.910600'));
+
+      final inv = DriverInvitationModel.fromJson({
+        'id': 'inv-1',
+        'order_id': 'o-3',
+        'driver_id': 'd-1',
+        'invited_by_name': 'مستودع عمّان',
+        'order_number': 'ORD-2026-888',
+        'shipping_city': 'عمّان',
+        'status': 'pending',
+        'profiles': {'full_name': 'أحمد السائق', 'phone': '0791234567'},
+      });
+      expect(inv.isPending, true);
+      expect(inv.driverName, 'أحمد السائق');
+      expect(inv.copyWith(status: 'accepted').isAccepted, true);
+      expect(inv.copyWith(status: 'rejected').isRejected, true);
     });
   });
 }

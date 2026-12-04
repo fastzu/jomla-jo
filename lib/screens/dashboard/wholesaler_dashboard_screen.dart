@@ -15,6 +15,7 @@ import '../../models/profile.dart';
 import '../../services/excel_import_service.dart';
 import '../../state/app_state.dart';
 import '../../widgets/animated_containers.dart';
+import '../../widgets/assign_driver_dialog.dart';
 import '../../widgets/cancel_countdown_button.dart';
 import '../../widgets/wholesaler_sales_chart.dart';
 import '../auth/auth_screen.dart';
@@ -887,7 +888,9 @@ class _WholesalerSubOrderCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final state = context.read<AppState>();
+    final state = context.watch<AppState>();
+    final orderInvites = state.invitationsForOrder(subOrder.parentOrderId);
+    final latestInvite = orderInvites.isNotEmpty ? orderInvites.first : null;
 
     return JomlaCard(
       child: Column(
@@ -1181,11 +1184,70 @@ class _WholesalerSubOrderCard extends StatelessWidget {
               ),
             ),
           ],
+          if (latestInvite != null) ...[
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: latestInvite.isAccepted
+                    ? JomlaColors.successSoft
+                    : latestInvite.isRejected
+                        ? JomlaColors.dangerSoft
+                        : JomlaColors.iceTint,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.local_shipping_rounded,
+                    size: 17,
+                    color: latestInvite.isAccepted
+                        ? JomlaColors.success
+                        : latestInvite.isRejected
+                            ? JomlaColors.danger
+                            : JomlaColors.oceanBlue,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'دعوة السائق (${latestInvite.driverName}): ${latestInvite.statusLabelAr}',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                        color: JomlaColors.navyDark,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 12),
           Wrap(
             spacing: 8,
             runSpacing: 8,
             children: [
+              if (subOrder.status != 'cancelled' &&
+                  subOrder.deliveryMethod == 'delivery')
+                ElevatedButton.icon(
+                  onPressed: () => AssignDriverInvitationDialog.show(
+                    context,
+                    orderId: subOrder.parentOrderId,
+                    orderNumber: subOrder.parentOrderNumber,
+                    shippingCity: subOrder.shippingCity,
+                    subOrderId: subOrder.id,
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: JomlaColors.navyDark,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                  ),
+                  icon: const Icon(Icons.person_add_alt_1_rounded, size: 17),
+                  label: const Text('تعيين سائق (دعوة)'),
+                ),
               if (subOrder.status != 'cancelled') ...[
                 _WorkflowChip(
                   label: 'طلب جديد',

@@ -768,9 +768,17 @@ class _MainShellState extends State<MainShell> {
           label: 'التاجر',
         ),
       if (showDriverTab)
-        const NavigationDestination(
-          icon: Icon(Icons.local_shipping_outlined),
-          selectedIcon: Icon(Icons.local_shipping_rounded),
+        NavigationDestination(
+          icon: Badge(
+            isLabelVisible: state.pendingDriverInvitationsForMe.isNotEmpty,
+            label: Text('${state.pendingDriverInvitationsForMe.length}'),
+            child: const Icon(Icons.local_shipping_outlined),
+          ),
+          selectedIcon: Badge(
+            isLabelVisible: state.pendingDriverInvitationsForMe.isNotEmpty,
+            label: Text('${state.pendingDriverInvitationsForMe.length}'),
+            child: const Icon(Icons.local_shipping_rounded),
+          ),
           label: 'التوصيل',
         ),
       if (showAdminTab)
@@ -812,10 +820,14 @@ class _MainShellState extends State<MainShell> {
           label: Text('لوحة تاجر الجملة'),
         ),
       if (showDriverTab)
-        const NavigationRailDestination(
-          icon: Icon(Icons.local_shipping_outlined),
-          selectedIcon: Icon(Icons.local_shipping_rounded),
-          label: Text('توصيل الشحنات'),
+        NavigationRailDestination(
+          icon: Badge(
+            isLabelVisible: state.pendingDriverInvitationsForMe.isNotEmpty,
+            label: Text('${state.pendingDriverInvitationsForMe.length}'),
+            child: const Icon(Icons.local_shipping_outlined),
+          ),
+          selectedIcon: const Icon(Icons.local_shipping_rounded),
+          label: const Text('توصيل الشحنات'),
         ),
       if (showAdminTab)
         NavigationRailDestination(
