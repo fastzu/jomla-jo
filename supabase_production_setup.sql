@@ -91,6 +91,13 @@ alter table public.profiles
   add column if not exists verification_method text default 'pending',
   add column if not exists verified_at timestamp with time zone;
 
+-- توسيع الأدوار المسموحة في البروفايلات لتشمل سائق الشاحنة (driver)
+alter table public.profiles
+  drop constraint if exists profiles_role_check;
+alter table public.profiles
+  add constraint profiles_role_check
+    check (role in ('wholesaler', 'retailer', 'admin', 'driver'));
+
 -- أعمدة تتبع الدفع الإلكتروني (PayTabs Jordan / MEPS) وموقع Google Maps وهاتف الزبون
 alter table public.orders
   add column if not exists payment_status text default 'unpaid'
@@ -113,7 +120,13 @@ alter table public.orders
   add column if not exists cheque_status text
     check (cheque_status is null or cheque_status in ('proposed', 'counter_proposed', 'agreed', 'cleared', 'rejected')),
   add column if not exists cheque_counter_due_date date,
-  add column if not exists cheque_counter_note text;
+  add column if not exists cheque_counter_note text,
+  add column if not exists driver_id uuid references public.profiles(id) on delete set null,
+  add column if not exists driver_name text,
+  add column if not exists driver_phone text,
+  add column if not exists driver_lat double precision,
+  add column if not exists driver_lng double precision,
+  add column if not exists driver_location_updated_at timestamp with time zone;
 
 -- توسيع طرق الدفع المسموحة على الطلبات لتشمل الشيك البنكي المؤجّل (cheque)
 alter table public.orders
@@ -327,6 +340,19 @@ as $$
   select exists (
     select 1 from public.profiles
     where id = auth.uid() and role = 'admin'
+  );
+$$;
+
+create or replace function public.is_driver()
+returns boolean
+language sql
+security definer
+stable
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.profiles
+    where id = auth.uid() and role = 'driver' and coalesce(is_suspended, false) = false
   );
 $$;
 
@@ -1271,7 +1297,7 @@ begin
     raise exception 'Authentication required';
   end if;
 
-  select id, retailer_id, status, payment_status, created_at
+  select id, order_number, retailer_id, total_amount, status, payment_method, payment_status, created_at
   into v_order
   from public.orders
   where id = p_order_id
@@ -1309,6 +1335,16 @@ begin
     cancellation_reason = 'إلغاء من الزبون خلال أول 5 دقائق',
     payment_status = case when payment_status = 'paid' then 'refunded' else payment_status end
   where id = p_order_id;
+
+  if v_order.payment_method = 'card' and v_order.payment_status = 'paid' then
+    insert into public.notifications (user_id, title, body, type)
+    values (
+      v_order.retailer_id,
+      '💳 تم استرجاع مبلغ الفيزا لطلبك #' || v_order.order_number,
+      'تم إلغاء الطلب خلال أول 5 دقائق وإصدار أمر إرجاع مبلغ ' || to_char(v_order.total_amount, 'FM999990.000') || ' د.أ إلى بطاقتك / حسابك البنكي تلقائياً.',
+      'wallet'
+    );
+  end if;
 end;
 $$;
 
@@ -1327,13 +1363,14 @@ as $$
 declare
   v_uid uuid := auth.uid();
   v_sub record;
+  v_order record;
   v_remaining integer;
 begin
   if v_uid is null then
     raise exception 'Authentication required';
   end if;
 
-  select id, parent_order_id, wholesaler_id, status
+  select id, parent_order_id, wholesaler_id, status, subtotal, created_at
   into v_sub
   from public.sub_orders
   where id = p_sub_order_id
@@ -1347,6 +1384,11 @@ begin
     raise exception 'Sub-order cannot be cancelled at this stage';
   end if;
 
+  -- إلغاء التاجر مسموح خلال أول 5 دقائق فقط
+  if (now() - v_sub.created_at) > interval '5 minutes' then
+    raise exception '5-minute cancellation window expired';
+  end if;
+
   -- إرجاع الكميات للمخزون
   update public.products p
   set stock_quantity = p.stock_quantity + oi.quantity
@@ -1356,9 +1398,14 @@ begin
   update public.sub_orders
   set
     status = 'cancelled',
-    cancellation_reason = left(coalesce(nullif(trim(p_reason), ''), 'إلغاء من المستودع'), 200),
+    cancellation_reason = left(coalesce(nullif(trim(p_reason), ''), 'إلغاء من المستودع خلال أول 5 دقائق'), 200),
     replacement_status = case when replacement_status = 'pending' then 'rejected' else replacement_status end
   where id = p_sub_order_id;
+
+  select id, order_number, retailer_id, total_amount, payment_method, payment_status
+  into v_order
+  from public.orders
+  where id = v_sub.parent_order_id;
 
   select count(*) into v_remaining
   from public.sub_orders
@@ -1369,8 +1416,19 @@ begin
     set
       status = 'cancelled',
       cancelled_by = 'wholesaler',
-      cancellation_reason = left(coalesce(nullif(trim(p_reason), ''), 'إلغاء من المستودع'), 200)
+      cancellation_reason = left(coalesce(nullif(trim(p_reason), ''), 'إلغاء من المستودع خلال أول 5 دقائق'), 200),
+      payment_status = case when payment_status = 'paid' then 'refunded' else payment_status end
     where id = v_sub.parent_order_id;
+
+    if v_order.payment_method = 'card' and v_order.payment_status = 'paid' then
+      insert into public.notifications (user_id, title, body, type)
+      values (
+        v_order.retailer_id,
+        '💳 استرجاع مبلغ الفيزا للطلب #' || v_order.order_number,
+        'قام التاجر بإلغاء الطلب خلال أول 5 دقائق وتم إصدار أمر استرجاع مبلغ ' || to_char(v_order.total_amount, 'FM999990.000') || ' د.أ إلى حسابك تلقائياً.',
+        'wallet'
+      );
+    end if;
   end if;
 end;
 $$;
@@ -1773,7 +1831,7 @@ begin
   if not public.is_admin() then
     raise exception 'Admin privileges required';
   end if;
-  if p_role is not null and p_role not in ('retailer', 'wholesaler', 'admin') then
+  if p_role is not null and p_role not in ('retailer', 'wholesaler', 'admin', 'driver') then
     raise exception 'Invalid role';
   end if;
 
@@ -1957,6 +2015,136 @@ $$;
 
 revoke all on function public.admin_delete_coupon(uuid) from public;
 grant execute on function public.admin_delete_coupon(uuid) to authenticated;
+
+-- دوال سائق الشاحنة وتتبع موقع الشحنة المباشر (Driver Live GPS Tracking)
+create or replace function public.driver_pickup_order(
+  p_order_id uuid,
+  p_lat double precision default null,
+  p_lng double precision default null
+)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_prof record;
+  v_order record;
+begin
+  if v_uid is null or (not public.is_driver() and not public.is_admin()) then
+    raise exception 'Driver privileges required';
+  end if;
+
+  select id, full_name, phone into v_prof from public.profiles where id = v_uid;
+  select id, order_number, retailer_id, status, driver_id
+  into v_order
+  from public.orders
+  where id = p_order_id
+  for update;
+
+  if not found then
+    raise exception 'Order not found';
+  end if;
+  if v_order.status in ('delivered', 'cancelled') then
+    raise exception 'Order cannot be picked up';
+  end if;
+
+  update public.orders
+  set
+    driver_id = v_uid,
+    driver_name = coalesce(nullif(trim(v_prof.full_name), ''), 'سائق جُملة'),
+    driver_phone = coalesce(v_prof.phone, ''),
+    status = 'shipped',
+    driver_lat = coalesce(p_lat, driver_lat),
+    driver_lng = coalesce(p_lng, driver_lng),
+    driver_location_updated_at = case when p_lat is not null and p_lng is not null then now() else driver_location_updated_at end
+  where id = p_order_id;
+
+  insert into public.notifications (user_id, title, body, type)
+  values (
+    v_order.retailer_id,
+    '🚛 شحنتك #' || v_order.order_number || ' في الطريق إليك!',
+    'استلم السائق ' || coalesce(nullif(trim(v_prof.full_name), ''), 'سائق جُملة') || ' شحنتك ويمكنك الآن تتبع موقع الشاحنة مباشرة من الصفحة الرئيسية.',
+    'order'
+  );
+end;
+$$;
+
+revoke all on function public.driver_pickup_order(uuid, double precision, double precision) from public;
+grant execute on function public.driver_pickup_order(uuid, double precision, double precision) to authenticated;
+
+create or replace function public.driver_update_location(
+  p_order_id uuid,
+  p_lat double precision,
+  p_lng double precision
+)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+begin
+  if v_uid is null or (not public.is_driver() and not public.is_admin()) then
+    raise exception 'Driver privileges required';
+  end if;
+
+  update public.orders
+  set
+    driver_lat = p_lat,
+    driver_lng = p_lng,
+    driver_location_updated_at = now()
+  where id = p_order_id
+    and (driver_id = v_uid or public.is_admin())
+    and status = 'shipped';
+end;
+$$;
+
+revoke all on function public.driver_update_location(uuid, double precision, double precision) from public;
+grant execute on function public.driver_update_location(uuid, double precision, double precision) to authenticated;
+
+create or replace function public.driver_mark_delivered(p_order_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_order record;
+begin
+  if v_uid is null or (not public.is_driver() and not public.is_admin()) then
+    raise exception 'Driver privileges required';
+  end if;
+
+  select id, order_number, retailer_id, driver_id
+  into v_order
+  from public.orders
+  where id = p_order_id
+  for update;
+
+  if not found or (v_order.driver_id <> v_uid and not public.is_admin()) then
+    raise exception 'Not authorized for this shipment';
+  end if;
+
+  update public.orders
+  set status = 'delivered'
+  where id = p_order_id;
+
+  insert into public.notifications (user_id, title, body, type)
+  values (
+    v_order.retailer_id,
+    '✅ تم تسليم طلبك #' || v_order.order_number,
+    'تم تسليم الشحنة بنجاح من قِبل مندوب توصيل جُملة. شكراً لتعاملك معنا!',
+    'order'
+  );
+end;
+$$;
+
+revoke all on function public.driver_mark_delivered(uuid) from public;
+grant execute on function public.driver_mark_delivered(uuid) to authenticated;
 
 create or replace function public.validate_discount_coupon(
   p_code text,
@@ -2198,6 +2386,7 @@ on public.orders for select
 using (
   auth.uid() = retailer_id
   or public.is_wholesaler_of_order(id)
+  or (public.is_driver() and delivery_method = 'delivery' and status in ('pending', 'processing', 'shipped', 'delivered'))
   or public.is_admin()
 );
 

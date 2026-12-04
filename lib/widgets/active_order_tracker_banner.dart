@@ -1,10 +1,16 @@
+import 'package:flutter_map/flutter_map.dart';
+import 'package:intl/intl.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../core/theme/app_theme.dart';
 import '../core/utils/jod_formatter.dart';
 import '../models/order.dart';
 
 /// Dynamic-Island-inspired live order progress tracker shown at the top of Home
 /// whenever the customer has one or more active orders (`pending` -> `processing` -> `shipped`).
+/// When a Delivery Driver picks up the shipment, embeds a live Arabic Google Maps mini-map
+/// showing the truck's real-time location + destination shop!
 class ActiveOrderTrackerBanner extends StatefulWidget {
   final List<MasterOrderModel> orders;
   final VoidCallback? onOpenOrders;
@@ -22,6 +28,7 @@ class ActiveOrderTrackerBanner extends StatefulWidget {
 
 class _ActiveOrderTrackerBannerState extends State<ActiveOrderTrackerBanner> {
   int _selectedIdx = 0;
+  bool _showLiveMap = true;
 
   static const _steps = [
     (label: 'تم الاستلام', icon: Icons.receipt_long_rounded),
@@ -38,6 +45,9 @@ class _ActiveOrderTrackerBannerState extends State<ActiveOrderTrackerBanner> {
     final order = widget.orders[safeIdx];
     final stepIdx = order.progressStepIndex;
     final pct = order.progressPercent;
+    final hasDriver =
+        order.driverName != null && order.driverName!.trim().isNotEmpty;
+    final hasLiveGps = order.hasLiveDriverLocation;
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
@@ -200,6 +210,90 @@ class _ActiveOrderTrackerBannerState extends State<ActiveOrderTrackerBanner> {
               }),
             ),
 
+            // Live Delivery Driver Location + Embedded Google Maps Tracker
+            if (hasDriver || hasLiveGps) ...[
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.09),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: JomlaColors.skyBlue.withValues(alpha: 0.3),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(
+                          Icons.local_shipping_rounded,
+                          color: JomlaColors.skyBlue,
+                          size: 18,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            '🚛 السائق: ${order.driverName ?? "مندوب جُملة"}'
+                            '${order.driverLocationUpdatedAt != null ? " • آخر تحديث: ${DateFormat('HH:mm').format(order.driverLocationUpdatedAt!.toLocal())}" : ""}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                        if (hasLiveGps) ...[
+                          TextButton(
+                            onPressed: () =>
+                                setState(() => _showLiveMap = !_showLiveMap),
+                            style: TextButton.styleFrom(
+                              foregroundColor: JomlaColors.skyBlue,
+                              visualDensity: VisualDensity.compact,
+                            ),
+                            child: Text(_showLiveMap ? 'إخفاء الخريطة' : 'عرض الخريطة'),
+                          ),
+                          IconButton(
+                            tooltip: 'فتح موقع الشاحنة في Google Maps',
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () => launchUrl(
+                              Uri.parse(order.driverGoogleMapsUrl!),
+                              mode: LaunchMode.externalApplication,
+                            ),
+                            icon: const Icon(
+                              Icons.open_in_new_rounded,
+                              color: JomlaColors.skyBlue,
+                              size: 17,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    if (hasLiveGps && _showLiveMap) ...[
+                      const SizedBox(height: 8),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(12),
+                        child: SizedBox(
+                          height: 150,
+                          child: _DriverLiveMiniMap(
+                            driverPoint:
+                                LatLng(order.driverLat!, order.driverLng!),
+                            shopPoint: (order.shippingLat != null &&
+                                    order.shippingLng != null)
+                                ? LatLng(order.shippingLat!, order.shippingLng!)
+                                : null,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+
             const SizedBox(height: 8),
 
             // Compact meta line (payment / cheque status + total + multi-order switcher)
@@ -249,6 +343,82 @@ class _ActiveOrderTrackerBannerState extends State<ActiveOrderTrackerBanner> {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _DriverLiveMiniMap extends StatelessWidget {
+  final LatLng driverPoint;
+  final LatLng? shopPoint;
+
+  const _DriverLiveMiniMap({
+    required this.driverPoint,
+    this.shopPoint,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return FlutterMap(
+      key: ValueKey(
+        '${driverPoint.latitude.toStringAsFixed(4)}_${driverPoint.longitude.toStringAsFixed(4)}',
+      ),
+      options: MapOptions(
+        initialCenter: driverPoint,
+        initialZoom: 13.5,
+        interactionOptions: const InteractionOptions(
+          flags: InteractiveFlag.pinchZoom | InteractiveFlag.drag,
+        ),
+      ),
+      children: [
+        TileLayer(
+          urlTemplate:
+              'https://mt{s}.google.com/vt/lyrs=m&hl=ar&gl=JO&x={x}&y={y}&z={z}',
+          subdomains: const ['0', '1', '2', '3'],
+          userAgentPackageName: 'jo.jomla.app',
+        ),
+        if (shopPoint != null)
+          PolylineLayer(
+            polylines: [
+              Polyline(
+                points: [driverPoint, shopPoint!],
+                color: JomlaColors.oceanBlue,
+                strokeWidth: 3.5,
+              ),
+            ],
+          ),
+        MarkerLayer(
+          markers: [
+            Marker(
+              point: driverPoint,
+              width: 44,
+              height: 44,
+              child: Container(
+                decoration: BoxDecoration(
+                  color: JomlaColors.navyDark,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: Colors.white, width: 2.5),
+                ),
+                child: const Icon(
+                  Icons.local_shipping_rounded,
+                  color: JomlaColors.skyBlue,
+                  size: 22,
+                ),
+              ),
+            ),
+            if (shopPoint != null)
+              Marker(
+                point: shopPoint!,
+                width: 38,
+                height: 38,
+                child: const Icon(
+                  Icons.storefront_rounded,
+                  color: JomlaColors.danger,
+                  size: 32,
+                ),
+              ),
+          ],
+        ),
+      ],
     );
   }
 }

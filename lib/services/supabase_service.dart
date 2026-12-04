@@ -670,11 +670,24 @@ class SupabaseService {
       'cancel_order_within_5_min',
       params: {'p_order_id': orderId},
     );
+    await triggerVisaRefundBestEffort(orderId);
+  }
+
+  Future<void> triggerVisaRefundBestEffort(String orderId) async {
+    try {
+      await _client.functions.invoke(
+        'refund-payment',
+        body: {'order_id': orderId},
+      );
+    } catch (_) {
+      // Edge Function optional if not yet deployed — DB already marks paid card orders refunded
+    }
   }
 
   Future<void> wholesalerCancelSubOrder({
     required String subOrderId,
     required String reason,
+    String? parentOrderId,
   }) async {
     await _client.rpc(
       'wholesaler_cancel_sub_order',
@@ -682,6 +695,48 @@ class SupabaseService {
         'p_sub_order_id': subOrderId,
         'p_reason': reason,
       },
+    );
+    if (parentOrderId != null && parentOrderId.isNotEmpty) {
+      await triggerVisaRefundBestEffort(parentOrderId);
+    }
+  }
+
+  // ---- Delivery Driver Live GPS Tracking ----
+
+  Future<void> driverPickupOrder({
+    required String orderId,
+    double? lat,
+    double? lng,
+  }) async {
+    await _client.rpc(
+      'driver_pickup_order',
+      params: {
+        'p_order_id': orderId,
+        'p_lat': lat,
+        'p_lng': lng,
+      },
+    );
+  }
+
+  Future<void> driverUpdateLocation({
+    required String orderId,
+    required double lat,
+    required double lng,
+  }) async {
+    await _client.rpc(
+      'driver_update_location',
+      params: {
+        'p_order_id': orderId,
+        'p_lat': lat,
+        'p_lng': lng,
+      },
+    );
+  }
+
+  Future<void> driverMarkDelivered(String orderId) async {
+    await _client.rpc(
+      'driver_mark_delivered',
+      params: {'p_order_id': orderId},
     );
   }
 

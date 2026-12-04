@@ -20,11 +20,13 @@ import '../wholesaler/wholesaler_profile_screen.dart';
 class StorefrontScreen extends StatefulWidget {
   final VoidCallback onOpenCart;
   final VoidCallback? onOpenOrders;
+  final bool isVisible;
 
   const StorefrontScreen({
     super.key,
     required this.onOpenCart,
     this.onOpenOrders,
+    this.isVisible = true,
   });
 
   @override
@@ -251,6 +253,7 @@ class _StorefrontScreenState extends State<StorefrontScreen> {
             SliverToBoxAdapter(
               child: AdBannerCarousel(
                 enabled: state.appSettings.adsBannerEnabled,
+                isVisible: widget.isVisible,
                 ads: state.activeAdBanners,
               ),
             ),

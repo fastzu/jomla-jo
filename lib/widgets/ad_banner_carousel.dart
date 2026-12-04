@@ -13,11 +13,13 @@ import 'ad_video_player.dart';
 /// - Supports manual swipe (mobile/touch) AND arrow navigation (web/desktop), resetting the timer on manual change.
 class AdBannerCarousel extends StatefulWidget {
   final bool enabled;
+  final bool isVisible;
   final List<AdBannerModel> ads;
 
   const AdBannerCarousel({
     super.key,
     required this.enabled,
+    this.isVisible = true,
     required this.ads,
   });
 
@@ -44,7 +46,8 @@ class _AdBannerCarouselState extends State<AdBannerCarousel> {
   void didUpdateWidget(covariant AdBannerCarousel oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.ads.length != widget.ads.length ||
-        oldWidget.enabled != widget.enabled) {
+        oldWidget.enabled != widget.enabled ||
+        oldWidget.isVisible != widget.isVisible) {
       if (_currentIndex >= widget.ads.length) {
         _currentIndex = 0;
         if (_pageController.hasClients && widget.ads.isNotEmpty) {
@@ -67,7 +70,7 @@ class _AdBannerCarouselState extends State<AdBannerCarousel> {
     _tickTimer?.cancel();
     _elapsedMs = 0;
     _progressNotifier.value = widget.ads.length <= 1 ? 1.0 : 0.0;
-    if (!widget.enabled || widget.ads.length <= 1) return;
+    if (!widget.enabled || !widget.isVisible || widget.ads.length <= 1) return;
 
     _tickTimer = Timer.periodic(
       const Duration(milliseconds: _tickMs),
@@ -168,7 +171,7 @@ class _AdBannerCarouselState extends State<AdBannerCarousel> {
                             child: _AdSlideContent(
                               key: ValueKey(ad.id),
                               ad: ad,
-                              isActiveSlide: index == safeIdx,
+                              isActiveSlide: widget.isVisible && index == safeIdx,
                             ),
                           );
                         },

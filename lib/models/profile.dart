@@ -2,7 +2,7 @@ class UserProfile {
   final String id;
   final String fullName;
   final String phone;
-  final String role; // 'wholesaler' | 'retailer' | 'admin'
+  final String role; // 'wholesaler' | 'retailer' | 'admin' | 'driver'
   final String businessName;
   final String city;
   final String? addressDetails;
@@ -58,6 +58,7 @@ class UserProfile {
   bool get isWholesaler => role == 'wholesaler';
   bool get isRetailer => role == 'retailer';
   bool get isAdmin => role == 'admin';
+  bool get isDriver => role == 'driver';
 
   bool get hasActivePaidSubscription =>
       subscriptionPlan != 'free' &&
@@ -70,6 +71,8 @@ class UserProfile {
         return 'تاجر جملة';
       case 'admin':
         return 'مدير المنصة';
+      case 'driver':
+        return 'سائق شاحنة / توصيل';
       default:
         return 'صاحب محل';
     }

@@ -80,6 +80,7 @@ class AppState extends ChangeNotifier {
       isLoggedIn && (_currentProfile == null || !_currentProfile!.isVerified);
   bool get isWholesaler => _currentProfile?.isWholesaler == true;
   bool get isAdmin => _currentProfile?.isAdmin == true;
+  bool get isDriver => _currentProfile?.isDriver == true;
 
   String get selectedGovernorate => _selectedGovernorate;
   String get searchQuery => _searchQuery;
@@ -255,7 +256,39 @@ class AppState extends ChangeNotifier {
         .toList();
   }
 
-  /// Active orders displayed in the live Home progress tracker & Dynamic Island.
+  /// Delivery Driver queues: ready shipments + shipments assigned to this driver.
+  List<MasterOrderModel> get driverAvailableOrders {
+    return _orders
+        .where(
+          (o) =>
+              o.deliveryMethod == 'delivery' &&
+              (o.status == 'pending' || o.status == 'processing') &&
+              (o.driverId == null || o.driverId!.isEmpty),
+        )
+        .toList();
+  }
+
+  List<MasterOrderModel> get driverActiveShipments {
+    final uid = _currentProfile?.id;
+    return _orders
+        .where(
+          (o) =>
+              o.status == 'shipped' &&
+              (isAdmin || (uid != null && o.driverId == uid)),
+        )
+        .toList();
+  }
+
+  List<MasterOrderModel> get driverCompletedShipments {
+    final uid = _currentProfile?.id;
+    return _orders
+        .where(
+          (o) =>
+              o.status == 'delivered' &&
+              (isAdmin || (uid != null && o.driverId == uid)),
+        )
+        .toList();
+  }
   List<MasterOrderModel> get activeTrackedOrders {
     if (_currentProfile == null) return [];
     final mine = _orders
@@ -1639,6 +1672,7 @@ class AppState extends ChangeNotifier {
   Future<String?> wholesalerCancelSubOrder({
     required String subOrderId,
     required String reason,
+    String? parentOrderId,
   }) async {
     _isLoading = true;
     notifyListeners();
@@ -1646,6 +1680,7 @@ class AppState extends ChangeNotifier {
       await _supabase.wholesalerCancelSubOrder(
         subOrderId: subOrderId,
         reason: reason,
+        parentOrderId: parentOrderId,
       );
       await _loadLiveSupabaseData();
       return null;
@@ -1653,12 +1688,97 @@ class AppState extends ChangeNotifier {
       if (kDebugMode) debugPrint('wholesalerCancelSubOrder error: $e');
       return SecurityValidator.safeUserError(
         e,
-        'تعذر إلغاء الطلب الفرعي.',
+        'انتهت مهلة الإلغاء للتاجر (أول 5 دقائق فقط) أو تم شحن الطلب بالفعل.',
       );
     } finally {
       _isLoading = false;
       _hasInitialized = true;
       notifyListeners();
+    }
+  }
+
+  // ---- Delivery Driver Live GPS Tracking Actions ----
+
+  Future<String?> driverPickupOrder({
+    required String orderId,
+    double? lat,
+    double? lng,
+  }) async {
+    try {
+      await _supabase.driverPickupOrder(
+        orderId: orderId,
+        lat: lat,
+        lng: lng,
+      );
+      final idx = _orders.indexWhere((o) => o.id == orderId);
+      if (idx != -1 && _currentProfile != null) {
+        _orders[idx] = _orders[idx].copyWith(
+          status: 'shipped',
+          driverId: _currentProfile!.id,
+          driverName: _currentProfile!.fullName,
+          driverPhone: _currentProfile!.phone,
+          driverLat: lat,
+          driverLng: lng,
+          driverLocationUpdatedAt:
+              (lat != null && lng != null) ? DateTime.now() : null,
+        );
+        notifyListeners();
+      }
+      return null;
+    } catch (e) {
+      if (kDebugMode) debugPrint('driverPickupOrder error: $e');
+      return SecurityValidator.safeUserError(
+        e,
+        'تعذر استلام الشحنة. تأكد من تشغيل تحديث قاعدة البيانات supabase_production_setup.sql.',
+      );
+    }
+  }
+
+  Future<String?> driverUpdateLocation({
+    required String orderId,
+    required double lat,
+    required double lng,
+  }) async {
+    try {
+      await _supabase.driverUpdateLocation(
+        orderId: orderId,
+        lat: lat,
+        lng: lng,
+      );
+      final idx = _orders.indexWhere((o) => o.id == orderId);
+      if (idx != -1) {
+        _orders[idx] = _orders[idx].copyWith(
+          driverLat: lat,
+          driverLng: lng,
+          driverLocationUpdatedAt: DateTime.now(),
+        );
+        notifyListeners();
+      }
+      return null;
+    } catch (e) {
+      if (kDebugMode) debugPrint('driverUpdateLocation error: $e');
+      return SecurityValidator.safeUserError(
+        e,
+        'تعذر تحديث موقع الشاحنة.',
+      );
+    }
+  }
+
+  Future<String?> driverMarkDelivered(String orderId) async {
+    try {
+      await _supabase.driverMarkDelivered(orderId);
+      final idx = _orders.indexWhere((o) => o.id == orderId);
+      if (idx != -1) {
+        _orders[idx] = _orders[idx].copyWith(status: 'delivered');
+        notifyListeners();
+      }
+      return null;
+    } catch (e) {
+      if (kDebugMode) debugPrint('driverMarkDelivered error: $e');
+      return SecurityValidator.safeUserError(
+        e,
+        'تعذر تأكيد تسليم الشحنة.',
+      );
     }
   }
 

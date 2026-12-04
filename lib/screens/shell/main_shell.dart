@@ -9,6 +9,7 @@ import '../auth/auth_screen.dart';
 import '../auth/license_verification_screen.dart';
 import '../cart/cart_screen.dart';
 import '../dashboard/admin_dashboard_screen.dart';
+import '../dashboard/driver_dashboard_screen.dart';
 import '../dashboard/wholesaler_dashboard_screen.dart';
 import '../legal/legal_screen.dart';
 import '../notifications/notifications_screen.dart';
@@ -85,6 +86,7 @@ class _MainShellState extends State<MainShell> {
     BuildContext context,
     AppState state,
     bool showWholesalerTab,
+    bool showDriverTab,
     bool showAdminTab,
   ) {
     final profile = state.currentProfile;
@@ -277,6 +279,16 @@ class _MainShellState extends State<MainShell> {
                         _goToTab(3);
                       },
                     ),
+                  if (showDriverTab)
+                    ListTile(
+                      leading: const Icon(Icons.local_shipping_rounded,
+                          color: JomlaColors.oceanBlue),
+                      title: const Text('لوحة سائق الشاحنة وتوصيل الشحنات'),
+                      onTap: () {
+                        Navigator.pop(context);
+                        _goToTab(3 + (showWholesalerTab ? 1 : 0));
+                      },
+                    ),
                   if (showAdminTab)
                     ListTile(
                       leading: const Icon(Icons.admin_panel_settings_rounded,
@@ -284,7 +296,9 @@ class _MainShellState extends State<MainShell> {
                       title: const Text('لوحة الإدارة والتحويلات البنكية'),
                       onTap: () {
                         Navigator.pop(context);
-                        _goToTab(showWholesalerTab ? 4 : 3);
+                        _goToTab(3 +
+                            (showWholesalerTab ? 1 : 0) +
+                            (showDriverTab ? 1 : 0));
                       },
                     ),
                   const Divider(),
@@ -693,19 +707,34 @@ class _MainShellState extends State<MainShell> {
     // Dynamic role-based navigation:
     // - Admin tab ONLY visible to role == 'admin'
     // - Wholesaler tab ONLY visible to role == 'wholesaler' or 'admin'
+    // - Driver tab ONLY visible to role == 'driver' or 'admin'
     final bool showWholesalerTab = state.isWholesaler || state.isAdmin;
+    final bool showDriverTab = state.isDriver || state.isAdmin;
     final bool showAdminTab = state.isAdmin;
 
+    final tabCount = 3 +
+        (showWholesalerTab ? 1 : 0) +
+        (showDriverTab ? 1 : 0) +
+        (showAdminTab ? 1 : 0);
+    final safeIndex = _selectedIndex.clamp(0, tabCount - 1);
+
     final screens = <Widget>[
-      StorefrontScreen(
-        onOpenCart: () => _goToTab(1),
-        onOpenOrders: () => _goToTab(2),
+      RepaintBoundary(
+        child: StorefrontScreen(
+          onOpenCart: () => _goToTab(1),
+          onOpenOrders: () => _goToTab(2),
+          isVisible: safeIndex == 0,
+        ),
       ),
-      CartScreen(onBrowseStore: () => _goToTab(0)),
-      const RetailerOrdersScreen(),
+      RepaintBoundary(child: CartScreen(onBrowseStore: () => _goToTab(0))),
+      const RepaintBoundary(child: RetailerOrdersScreen()),
       if (showWholesalerTab)
-        WholesalerDashboardScreen(onOpenCart: () => _goToTab(1)),
-      if (showAdminTab) const AdminDashboardScreen(),
+        RepaintBoundary(
+          child: WholesalerDashboardScreen(onOpenCart: () => _goToTab(1)),
+        ),
+      if (showDriverTab)
+        const RepaintBoundary(child: DriverDashboardScreen()),
+      if (showAdminTab) const RepaintBoundary(child: AdminDashboardScreen()),
     ];
 
     final navItems = <NavigationDestination>[
@@ -737,6 +766,12 @@ class _MainShellState extends State<MainShell> {
           icon: Icon(Icons.warehouse_outlined),
           selectedIcon: Icon(Icons.warehouse_rounded),
           label: 'التاجر',
+        ),
+      if (showDriverTab)
+        const NavigationDestination(
+          icon: Icon(Icons.local_shipping_outlined),
+          selectedIcon: Icon(Icons.local_shipping_rounded),
+          label: 'التوصيل',
         ),
       if (showAdminTab)
         NavigationDestination(
@@ -776,6 +811,12 @@ class _MainShellState extends State<MainShell> {
           selectedIcon: Icon(Icons.warehouse_rounded),
           label: Text('لوحة تاجر الجملة'),
         ),
+      if (showDriverTab)
+        const NavigationRailDestination(
+          icon: Icon(Icons.local_shipping_outlined),
+          selectedIcon: Icon(Icons.local_shipping_rounded),
+          label: Text('توصيل الشحنات'),
+        ),
       if (showAdminTab)
         NavigationRailDestination(
           icon: Badge(
@@ -788,8 +829,6 @@ class _MainShellState extends State<MainShell> {
         ),
     ];
 
-    final safeIndex = _selectedIndex.clamp(0, screens.length - 1);
-
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth;
@@ -797,7 +836,13 @@ class _MainShellState extends State<MainShell> {
         final isCompactPhone = width < 430;
 
         return Scaffold(
-          drawer: _buildDrawer(context, state, showWholesalerTab, showAdminTab),
+          drawer: _buildDrawer(
+            context,
+            state,
+            showWholesalerTab,
+            showDriverTab,
+            showAdminTab,
+          ),
           appBar: AppBar(
             titleSpacing: isCompactPhone ? 10 : 16,
             title: InkWell(

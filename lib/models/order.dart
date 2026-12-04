@@ -129,6 +129,21 @@ class SubOrderModel {
   String get shortCode =>
       'SUB-${id.replaceAll('-', '').substring(0, id.replaceAll('-', '').length >= 6 ? 6 : id.replaceAll('-', '').length).toUpperCase()}';
 
+  /// Wholesaler can cancel within the first 5 minutes only (while not yet packed/handed to shipping).
+  Duration get cancelRemainingDuration {
+    final deadline = createdAt.add(const Duration(minutes: 5));
+    final diff = deadline.difference(DateTime.now());
+    return diff.isNegative ? Duration.zero : diff;
+  }
+
+  bool get canWholesalerCancel =>
+      (status == 'new' || status == 'replacement_offered') &&
+      cancelRemainingDuration > Duration.zero;
+
+  /// Moves from "Incoming Orders" to "Order History" once handed to shipping or cancelled.
+  bool get isCompletedOrArchived =>
+      status == 'handed_to_shipping' || status == 'cancelled';
+
   String get statusLabelAr {
     switch (status) {
       case 'packed':
@@ -312,6 +327,12 @@ class MasterOrderModel {
   final String? chequeStatus; // 'proposed' | 'counter_proposed' | 'agreed' | 'cleared' | 'rejected'
   final DateTime? chequeCounterDueDate;
   final String? chequeCounterNote;
+  final String? driverId;
+  final String? driverName;
+  final String? driverPhone;
+  final double? driverLat;
+  final double? driverLng;
+  final DateTime? driverLocationUpdatedAt;
   final String status; // 'pending' | 'processing' | 'shipped' | 'delivered' | 'cancelled'
   final DateTime createdAt;
 
@@ -343,6 +364,12 @@ class MasterOrderModel {
     this.chequeStatus,
     this.chequeCounterDueDate,
     this.chequeCounterNote,
+    this.driverId,
+    this.driverName,
+    this.driverPhone,
+    this.driverLat,
+    this.driverLng,
+    this.driverLocationUpdatedAt,
     required this.status,
     required this.createdAt,
     this.retailerName = '',
@@ -427,6 +454,12 @@ class MasterOrderModel {
     }
     return null;
   }
+
+  bool get hasLiveDriverLocation => driverLat != null && driverLng != null;
+
+  String? get driverGoogleMapsUrl => hasLiveDriverLocation
+      ? 'https://www.google.com/maps/search/?api=1&query=${driverLat!.toStringAsFixed(6)},${driverLng!.toStringAsFixed(6)}'
+      : null;
 
   String get statusLabelAr {
     switch (status) {
@@ -529,6 +562,14 @@ class MasterOrderModel {
       chequeStatus: chequeStatus,
       chequeCounterDueDate: chequeCounterDueDate,
       chequeCounterNote: chequeCounterNote,
+      driverId: json['driver_id'] as String?,
+      driverName: json['driver_name'] as String?,
+      driverPhone: json['driver_phone'] as String?,
+      driverLat: (json['driver_lat'] as num?)?.toDouble(),
+      driverLng: (json['driver_lng'] as num?)?.toDouble(),
+      driverLocationUpdatedAt: json['driver_location_updated_at'] != null
+          ? DateTime.tryParse(json['driver_location_updated_at'].toString())
+          : null,
       status: status,
       createdAt: json['created_at'] != null
           ? DateTime.tryParse(json['created_at'].toString()) ?? DateTime.now()
@@ -564,6 +605,12 @@ class MasterOrderModel {
   MasterOrderModel copyWith({
     String? status,
     String? paymentStatus,
+    String? driverId,
+    String? driverName,
+    String? driverPhone,
+    double? driverLat,
+    double? driverLng,
+    DateTime? driverLocationUpdatedAt,
     List<SubOrderModel>? subOrders,
   }) {
     return MasterOrderModel(
@@ -588,6 +635,13 @@ class MasterOrderModel {
       chequeStatus: chequeStatus,
       chequeCounterDueDate: chequeCounterDueDate,
       chequeCounterNote: chequeCounterNote,
+      driverId: driverId ?? this.driverId,
+      driverName: driverName ?? this.driverName,
+      driverPhone: driverPhone ?? this.driverPhone,
+      driverLat: driverLat ?? this.driverLat,
+      driverLng: driverLng ?? this.driverLng,
+      driverLocationUpdatedAt:
+          driverLocationUpdatedAt ?? this.driverLocationUpdatedAt,
       status: status ?? this.status,
       createdAt: createdAt,
       retailerName: retailerName,

@@ -1,4 +1,3 @@
-import 'dart:async';
 import '../../widgets/jomla_toast.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
@@ -10,6 +9,7 @@ import '../../core/utils/whatsapp_helper.dart';
 import '../../models/order.dart';
 import '../../state/app_state.dart';
 import '../../widgets/animated_containers.dart';
+import '../../widgets/cancel_countdown_button.dart';
 import '../documents/invoice_preview_screen.dart';
 
 class RetailerOrdersScreen extends StatefulWidget {
@@ -20,23 +20,6 @@ class RetailerOrdersScreen extends StatefulWidget {
 }
 
 class _RetailerOrdersScreenState extends State<RetailerOrdersScreen> {
-  Timer? _countdownTimer;
-
-  @override
-  void initState() {
-    super.initState();
-    // Refresh live 5-minute cancel countdown timers every second
-    _countdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) setState(() {});
-    });
-  }
-
-  @override
-  void dispose() {
-    _countdownTimer?.cancel();
-    super.dispose();
-  }
-
   Color _statusColor(String status) {
     switch (status) {
       case 'delivered':
@@ -51,13 +34,9 @@ class _RetailerOrdersScreenState extends State<RetailerOrdersScreen> {
     }
   }
 
-  String _formatCountdown(Duration d) {
-    final m = d.inMinutes.toString().padLeft(2, '0');
-    final s = (d.inSeconds % 60).toString().padLeft(2, '0');
-    return '$m:$s';
-  }
-
   Future<void> _confirmCancelOrder(MasterOrderModel order) async {
+    final isPaidVisa =
+        order.paymentMethod == 'card' && order.paymentStatus == 'paid';
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -66,7 +45,9 @@ class _RetailerOrdersScreenState extends State<RetailerOrdersScreen> {
           style: TextStyle(fontWeight: FontWeight.w800),
         ),
         content: Text(
-          'هل أنت متأكد من إلغاء الطلب ${order.orderNumber}؟ سيتم إرجاع الكميات للمستودعات فوراً.',
+          isPaidVisa
+              ? 'هل أنت متأكد من إلغاء الطلب ${order.orderNumber}؟\n\nسيتم إرجاع الكميات للمستودعات واسترجاع مبلغ الفيزا (${JodFormatter.format(order.totalAmount)}) تلقائياً إلى بطاقتك / حسابك البنكي.'
+              : 'هل أنت متأكد من إلغاء الطلب ${order.orderNumber}؟ سيتم إرجاع الكميات للمستودعات فوراً.',
         ),
         actions: [
           TextButton(
@@ -89,7 +70,14 @@ class _RetailerOrdersScreenState extends State<RetailerOrdersScreen> {
     final err =
         await context.read<AppState>().cancelOrderWithin5Min(order.id);
     if (!mounted) return;
-    JomlaToast.show(context, err ?? 'تم إلغاء الطلب ${order.orderNumber} بنجاح ✓', type: err == null ? JomlaToastType.success : JomlaToastType.error);
+    JomlaToast.show(
+      context,
+      err ??
+          (isPaidVisa
+              ? 'تم إلغاء الطلب ${order.orderNumber} وإصدار أمر استرجاع مبلغ الفيزا إلى حسابك ✓'
+              : 'تم إلغاء الطلب ${order.orderNumber} بنجاح ✓'),
+      type: err == null ? JomlaToastType.success : JomlaToastType.error,
+    );
   }
 
   Future<void> _respondToReplacement(SubOrderModel sub, bool accept) async {
@@ -147,7 +135,6 @@ class _RetailerOrdersScreenState extends State<RetailerOrdersScreen> {
         final order = orders[index];
         final dateStr = DateFormat('yyyy/MM/dd – HH:mm').format(order.createdAt);
         final canCancel = order.canCustomerCancel;
-        final remaining = order.cancelRemainingDuration;
         final pendingReplacements = order.subOrders
             .where((s) => s.replacementStatus == 'pending')
             .toList();
@@ -398,7 +385,53 @@ class _RetailerOrdersScreenState extends State<RetailerOrdersScreen> {
                     ),
                   ],
 
-                  // 5-Minute Customer Cancellation Banner
+                  // Live Driver Tracking Info Banner (when driver picked up the shipment)
+                  if (order.driverName != null &&
+                      order.driverName!.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: JomlaColors.iceTint,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: JomlaColors.oceanBlue.withValues(alpha: 0.35),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.local_shipping_rounded,
+                              color: JomlaColors.oceanBlue, size: 20),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'السائق: ${order.driverName}'
+                              '${order.driverPhone != null && order.driverPhone!.isNotEmpty ? " (${order.driverPhone})" : ""}'
+                              '${order.hasLiveDriverLocation ? " • يتم تحديث الموقع مباشرة" : ""}',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                                color: JomlaColors.navyDark,
+                              ),
+                            ),
+                          ),
+                          if (order.driverGoogleMapsUrl != null)
+                            TextButton.icon(
+                              onPressed: () => launchUrl(
+                                Uri.parse(order.driverGoogleMapsUrl!),
+                                mode: LaunchMode.externalApplication,
+                              ),
+                              icon: const Icon(Icons.my_location_rounded,
+                                  size: 16),
+                              label: const Text('موقع الشاحنة'),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+
+                  // 5-Minute Customer Cancellation Banner (self-ticking countdown, zero screen lag)
                   if (canCancel) ...[
                     const SizedBox(height: 12),
                     Container(
@@ -408,37 +441,27 @@ class _RetailerOrdersScreenState extends State<RetailerOrdersScreen> {
                         color: JomlaColors.dangerSoft.withValues(alpha: 0.65),
                         borderRadius: BorderRadius.circular(12),
                       ),
-                      child: Row(
+                      child: Wrap(
+                        spacing: 10,
+                        runSpacing: 8,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        alignment: WrapAlignment.spaceBetween,
                         children: [
-                          const Icon(Icons.timer_outlined,
-                              color: JomlaColors.danger, size: 19),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              'يمكنك إلغاء الطلب مجاناً خلال أول 5 دقائق (متبقي ${_formatCountdown(remaining)})',
-                              style: const TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                                color: JomlaColors.danger,
-                              ),
+                          Text(
+                            order.paymentMethod == 'card' &&
+                                    order.paymentStatus == 'paid'
+                                ? 'إلغاء مجاني خلال أول 5 دقائق مع استرجاع فوري لمبلغ الفيزا'
+                                : 'يمكنك إلغاء الطلب مجاناً خلال أول 5 دقائق فقط',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: JomlaColors.danger,
                             ),
                           ),
-                          ElevatedButton(
-                            onPressed: state.isLoading
-                                ? null
-                                : () => _confirmCancelOrder(order),
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: JomlaColors.danger,
-                              foregroundColor: Colors.white,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 8,
-                              ),
-                            ),
-                            child: const Text(
-                              'إلغاء الطلب',
-                              style: TextStyle(fontSize: 12),
-                            ),
+                          LiveCancelCountdownButton(
+                            createdAt: order.createdAt,
+                            isCancelAllowedStatus: order.status == 'pending',
+                            onPressed: () => _confirmCancelOrder(order),
                           ),
                         ],
                       ),

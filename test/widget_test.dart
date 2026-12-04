@@ -571,5 +571,54 @@ void main() {
       expect(buildWithStatus('cancelled').progressPercent, 0);
       expect(buildWithStatus('cancelled').isActiveForTracking, false);
     });
+
+    test('enforces 5-min wholesaler cancel window, history split, and driver GPS',
+        () {
+      final freshSub = SubOrderModel(
+        id: 's-1',
+        parentOrderId: 'o-1',
+        wholesalerId: 'w-1',
+        subtotal: 120.000,
+        commissionAmount: 6.000,
+        wholesalerPayout: 114.000,
+        status: 'new',
+        createdAt: DateTime.now().subtract(const Duration(minutes: 2)),
+      );
+      expect(freshSub.canWholesalerCancel, true);
+      expect(freshSub.isCompletedOrArchived, false);
+
+      final expiredSub = SubOrderModel(
+        id: 's-2',
+        parentOrderId: 'o-2',
+        wholesalerId: 'w-1',
+        subtotal: 120.000,
+        commissionAmount: 6.000,
+        wholesalerPayout: 114.000,
+        status: 'new',
+        createdAt: DateTime.now().subtract(const Duration(minutes: 7)),
+      );
+      expect(expiredSub.canWholesalerCancel, false);
+
+      final finishedSub = freshSub.copyWith(status: 'handed_to_shipping');
+      expect(finishedSub.isCompletedOrArchived, true);
+
+      final trackedOrder = MasterOrderModel(
+        id: 'o-3',
+        orderNumber: 'ORD-2026-888',
+        retailerId: 'r-1',
+        totalAmount: 150.000,
+        shippingFee: 3.000,
+        deliveryMethod: 'delivery',
+        paymentMethod: 'cod',
+        status: 'shipped',
+        driverId: 'd-1',
+        driverName: 'أحمد السائق',
+        driverLat: 31.9539,
+        driverLng: 35.9106,
+        createdAt: DateTime(2026, 12, 4),
+      );
+      expect(trackedOrder.hasLiveDriverLocation, true);
+      expect(trackedOrder.driverGoogleMapsUrl, contains('31.953900,35.910600'));
+    });
   });
 }

@@ -523,6 +523,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                                                 value: 'wholesaler',
                                                 child: Text('تاجر جملة')),
                                             DropdownMenuItem(
+                                                value: 'driver',
+                                                child: Text('سائق شاحنة')),
+                                            DropdownMenuItem(
                                                 value: 'admin',
                                                 child: Text('مدير')),
                                           ],

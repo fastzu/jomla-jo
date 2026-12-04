@@ -15,6 +15,8 @@ import '../../models/profile.dart';
 import '../../services/excel_import_service.dart';
 import '../../state/app_state.dart';
 import '../../widgets/animated_containers.dart';
+import '../../widgets/cancel_countdown_button.dart';
+import '../../widgets/wholesaler_sales_chart.dart';
 import '../auth/auth_screen.dart';
 import '../documents/packing_slip_preview_screen.dart';
 import '../subscriptions/subscriptions_screen.dart';
@@ -38,7 +40,7 @@ class _WholesalerDashboardScreenState extends State<WholesalerDashboardScreen>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 2, vsync: this);
+    _tabController = TabController(length: 4, vsync: this);
   }
 
   @override
@@ -331,19 +333,29 @@ class _WholesalerDashboardScreenState extends State<WholesalerDashboardScreen>
 
     final myProducts = state.myWholesalerProducts;
     final mySubOrders = state.myWholesalerSubOrders;
+    final incomingSubOrders =
+        mySubOrders.where((s) => !s.isCompletedOrArchived).toList();
+    final historySubOrders =
+        mySubOrders.where((s) => s.isCompletedOrArchived).toList();
 
+    final nonCancelledOrders =
+        mySubOrders.where((s) => s.status != 'cancelled').toList();
     final grossSales = JodFormatter.round3(
-      mySubOrders.fold<double>(0.0, (sum, s) => sum + s.subtotal),
+      nonCancelledOrders.fold<double>(0.0, (sum, s) => sum + s.subtotal),
     );
     final totalCommission = JodFormatter.round3(
-      mySubOrders.fold<double>(0.0, (sum, s) => sum + s.commissionAmount),
+      nonCancelledOrders.fold<double>(
+          0.0, (sum, s) => sum + s.commissionAmount),
     );
     final netPayout = JodFormatter.round3(
-      mySubOrders.fold<double>(0.0, (sum, s) => sum + s.wholesalerPayout),
+      nonCancelledOrders.fold<double>(
+          0.0, (sum, s) => sum + s.wholesalerPayout),
     );
 
     final wholesalerTabBar = TabBar(
       controller: _tabController,
+      isScrollable: true,
+      tabAlignment: TabAlignment.center,
       labelColor: JomlaColors.oceanBlue,
       unselectedLabelColor: JomlaColors.textSecondary,
       indicatorColor: JomlaColors.oceanBlue,
@@ -353,8 +365,16 @@ class _WholesalerDashboardScreenState extends State<WholesalerDashboardScreen>
           text: 'منتجات بروفايلي (${myProducts.length})',
         ),
         Tab(
-          icon: const Icon(Icons.local_shipping_outlined),
-          text: 'الطلبات الفرعية (${mySubOrders.length})',
+          icon: const Icon(Icons.notifications_active_outlined),
+          text: 'الطلبات الواردة (${incomingSubOrders.length})',
+        ),
+        Tab(
+          icon: const Icon(Icons.history_rounded),
+          text: 'سجل الطلبات (${historySubOrders.length})',
+        ),
+        const Tab(
+          icon: Icon(Icons.bar_chart_rounded),
+          text: 'المبيعات والرسوم',
         ),
       ],
     );
@@ -613,27 +633,62 @@ class _WholesalerDashboardScreenState extends State<WholesalerDashboardScreen>
                       },
                     ),
 
-              // Tab 2: Incoming Sub-Orders
-              mySubOrders.isEmpty
+              // Tab 2: Active Incoming Sub-Orders (moves to History once completed/cancelled)
+              incomingSubOrders.isEmpty
                   ? const Center(
-                      child:
-                          Text('لا توجد طلبات فرعية واردة لهذا المستودع بعد.'),
+                      child: Padding(
+                        padding: EdgeInsets.all(24),
+                        child: Text(
+                          'لا توجد طلبات واردة قيد التجهيز حالياً. الطلبات المنتهية تنتقل تلقائياً إلى "سجل الطلبات".',
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
                     )
                   : ListView.separated(
                       padding: const EdgeInsets.all(16),
-                      itemCount: mySubOrders.length,
+                      itemCount: incomingSubOrders.length,
                       separatorBuilder: (_, _) => const SizedBox(height: 12),
                       itemBuilder: (context, index) {
                         return Center(
                           child: ConstrainedBox(
                             constraints: const BoxConstraints(maxWidth: 1060),
                             child: _WholesalerSubOrderCard(
-                              subOrder: mySubOrders[index],
+                              subOrder: incomingSubOrders[index],
                             ),
                           ),
                         );
                       },
                     ),
+
+              // Tab 3: Completed & Cancelled Order History
+              historySubOrders.isEmpty
+                  ? const Center(
+                      child: Padding(
+                        padding: EdgeInsets.all(24),
+                        child: Text(
+                          'سجل الطلبات فارغ حالياً. عند تسليم أي طلب للشحن أو إلغائه سينتقل تلقائياً إلى هنا.',
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                    )
+                  : ListView.separated(
+                      padding: const EdgeInsets.all(16),
+                      itemCount: historySubOrders.length,
+                      separatorBuilder: (_, _) => const SizedBox(height: 12),
+                      itemBuilder: (context, index) {
+                        return Center(
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 1060),
+                            child: _WholesalerSubOrderCard(
+                              subOrder: historySubOrders[index],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+
+              // Tab 4: Interactive Sales Analytics & Custom Date Chart
+              WholesalerSalesChart(subOrders: mySubOrders),
             ],
           ),
     );
@@ -1156,16 +1211,12 @@ class _WholesalerSubOrderCard extends StatelessWidget {
                   icon: const Icon(Icons.swap_horiz_rounded, size: 17),
                   label: const Text('عرض منتج بديل'),
                 ),
-                OutlinedButton.icon(
+                LiveCancelCountdownButton(
+                  createdAt: subOrder.createdAt,
+                  isCancelAllowedStatus: subOrder.status == 'new' ||
+                      subOrder.status == 'replacement_offered',
+                  labelPrefix: 'إلغاء الطلب',
                   onPressed: () => _openCancelSubOrderDialog(context, state),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: JomlaColors.danger,
-                    side: BorderSide(
-                      color: JomlaColors.danger.withValues(alpha: 0.5),
-                    ),
-                  ),
-                  icon: const Icon(Icons.cancel_outlined, size: 17),
-                  label: const Text('إلغاء الطلب'),
                 ),
               ],
               OutlinedButton.icon(
@@ -1313,9 +1364,12 @@ class _WholesalerSubOrderCard extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Text(
-              'سيتم إلغاء هذا الطلب الفرعي وإرجاع الكميات لمخزونك تلقائياً. اكتب السبب للزبون:',
-              style: TextStyle(fontSize: 13),
+            Text(
+              subOrder.paymentMethod == 'card' &&
+                      subOrder.paymentStatus == 'paid'
+                  ? 'سيتم إلغاء الطلب خلال مهلة أول 5 دقائق وإرجاع الكميات لمخزونك، واسترجاع مبلغ الفيزا لحساب العميل تلقائياً. اكتب السبب:'
+                  : 'سيتم إلغاء هذا الطلب الفرعي (خلال أول 5 دقائق فقط) وإرجاع الكميات لمخزونك تلقائياً. اكتب السبب للزبون:',
+              style: const TextStyle(fontSize: 13),
             ),
             const SizedBox(height: 10),
             TextField(
@@ -1349,9 +1403,19 @@ class _WholesalerSubOrderCard extends StatelessWidget {
     final err = await state.wholesalerCancelSubOrder(
       subOrderId: subOrder.id,
       reason: reason.isEmpty ? 'إلغاء من المستودع' : reason,
+      parentOrderId: subOrder.parentOrderId,
     );
     if (!context.mounted) return;
-    JomlaToast.show(context, err ?? 'تم إلغاء الطلب الفرعي وإرجاع المخزون ✓', type: err == null ? JomlaToastType.success : JomlaToastType.error);
+    final isPaidVisa =
+        subOrder.paymentMethod == 'card' && subOrder.paymentStatus == 'paid';
+    JomlaToast.show(
+      context,
+      err ??
+          (isPaidVisa
+              ? 'تم إلغاء الطلب وإرجاع المخزون واسترجاع مبلغ الفيزا لحساب العميل ✓'
+              : 'تم إلغاء الطلب الفرعي وإرجاع المخزون ونقله إلى سجل الطلبات ✓'),
+      type: err == null ? JomlaToastType.success : JomlaToastType.error,
+    );
   }
 
   Future<void> _openOfferReplacementDialog(

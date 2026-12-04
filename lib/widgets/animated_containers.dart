@@ -53,16 +53,15 @@ class JomlaCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final content = Padding(padding: padding, child: child);
 
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 220),
+    return Container(
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(18),
         border: border ?? Border.all(color: JomlaColors.border),
         boxShadow: [
           BoxShadow(
             color: JomlaColors.navyDark.withValues(alpha: 0.045),
-            blurRadius: 16,
-            offset: const Offset(0, 6),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
           ),
         ],
       ),
@@ -234,32 +233,64 @@ class NetworkProductImage extends StatelessWidget {
   }
 
   Widget _placeholder({bool loading = false}) {
-    return Center(
-      child: loading
-          ? const SizedBox(
-              width: 24,
-              height: 24,
-              child: CircularProgressIndicator(strokeWidth: 2.2),
-            )
-          : Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Image.asset(
-                  'assets/logo/logo_open.png',
-                  width: 44,
-                  height: 44,
-                ),
-                const SizedBox(height: 4),
-                const Text(
-                  'جُملة Jomla.jo',
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: JomlaColors.oceanBlue,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ],
+    if (loading) {
+      return const Center(
+        child: SizedBox(
+          width: 22,
+          height: 22,
+          child: CircularProgressIndicator(strokeWidth: 2.2),
+        ),
+      );
+    }
+    return LayoutBuilder(
+      builder: (_, constraints) {
+        final maxH = constraints.maxHeight.isFinite
+            ? constraints.maxHeight
+            : (height ?? 96);
+        final maxW = constraints.maxWidth.isFinite
+            ? constraints.maxWidth
+            : (width ?? 96);
+        final compact = maxH < 86 || maxW < 86;
+        if (compact) {
+          final iconSize = (maxH < maxW ? maxH : maxW) * 0.56;
+          return Center(
+            child: Image.asset(
+              'assets/logo/logo_open.png',
+              width: iconSize.clamp(18.0, 42.0),
+              height: iconSize.clamp(18.0, 42.0),
+              fit: BoxFit.contain,
             ),
+          );
+        }
+        return Center(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Padding(
+              padding: const EdgeInsets.all(6),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Image.asset(
+                    'assets/logo/logo_open.png',
+                    width: 42,
+                    height: 42,
+                    fit: BoxFit.contain,
+                  ),
+                  const SizedBox(height: 4),
+                  const Text(
+                    'جُملة Jomla.jo',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: JomlaColors.oceanBlue,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }
