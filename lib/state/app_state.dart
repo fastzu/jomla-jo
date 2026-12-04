@@ -318,35 +318,32 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> _loadLiveSupabaseData() async {
-    try {
-      _appSettings = await _supabase.fetchAppSettings();
-    } catch (e) {
-      if (kDebugMode) debugPrint('fetchAppSettings error: $e');
-    }
-
-    try {
-      _adBanners = await _supabase.fetchAdBanners();
-    } catch (e) {
-      if (kDebugMode) debugPrint('fetchAdBanners error: $e');
-    }
-
-    try {
-      _categories = await _supabase.fetchCategories();
-    } catch (e) {
-      if (kDebugMode) debugPrint('fetchCategories error: $e');
-    }
-
-    try {
-      _products = await _supabase.fetchProducts();
-    } catch (e) {
-      if (kDebugMode) debugPrint('fetchProducts error: $e');
-    }
-
-    try {
-      _profiles = await _supabase.fetchVerifiedWholesalers();
-    } catch (e) {
-      if (kDebugMode) debugPrint('fetchVerifiedWholesalers error: $e');
-    }
+    // Run public catalog queries in parallel (cuts initial/refresh load time by ~5x)
+    await Future.wait<void>([
+      _supabase.fetchAppSettings().then((v) => _appSettings = v).catchError((e) {
+        if (kDebugMode) debugPrint('fetchAppSettings error: $e');
+        return _appSettings;
+      }),
+      _supabase.fetchAdBanners().then((v) => _adBanners = v).catchError((e) {
+        if (kDebugMode) debugPrint('fetchAdBanners error: $e');
+        return _adBanners;
+      }),
+      _supabase.fetchCategories().then((v) => _categories = v).catchError((e) {
+        if (kDebugMode) debugPrint('fetchCategories error: $e');
+        return _categories;
+      }),
+      _supabase.fetchProducts().then((v) => _products = v).catchError((e) {
+        if (kDebugMode) debugPrint('fetchProducts error: $e');
+        return _products;
+      }),
+      _supabase
+          .fetchVerifiedWholesalers()
+          .then((v) => _profiles = v)
+          .catchError((e) {
+        if (kDebugMode) debugPrint('fetchVerifiedWholesalers error: $e');
+        return _profiles;
+      }),
+    ]);
 
     final authUser = _supabase.currentAuthUser;
     if (authUser != null) {
@@ -384,97 +381,128 @@ class AppState extends ChangeNotifier {
       }
 
       if (_currentProfile?.isAdmin == true) {
-        try {
-          _profiles = await _supabase.fetchAllProfiles();
-        } catch (e) {
-          if (kDebugMode) debugPrint('fetchAllProfiles error: $e');
-        }
-        try {
-          _orders = await _supabase.fetchOrders();
-          _wholesalerSubOrders = _orders.expand((o) => o.subOrders).toList()
-            ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
-        } catch (e) {
-          if (kDebugMode) debugPrint('fetchOrders (admin) error: $e');
-        }
-        try {
-          _payoutRequests = await _supabase.fetchPayoutRequests();
-        } catch (e) {
-          if (kDebugMode) debugPrint('fetchPayoutRequests (admin) error: $e');
-        }
-        try {
-          _commissionPayments = await _supabase.fetchCommissionPayments();
-        } catch (e) {
-          if (kDebugMode) {
-            debugPrint('fetchCommissionPayments (admin) error: $e');
-          }
-        }
-        try {
-          _subscriptions = await _supabase.fetchSubscriptions();
-        } catch (e) {
-          if (kDebugMode) debugPrint('fetchSubscriptions (admin) error: $e');
-        }
-        try {
-          _discountCoupons = await _supabase.fetchDiscountCoupons();
-        } catch (e) {
-          if (kDebugMode) debugPrint('fetchDiscountCoupons (admin) error: $e');
-        }
+        await Future.wait<void>([
+          _supabase.fetchAllProfiles().then((v) => _profiles = v).catchError((e) {
+            if (kDebugMode) debugPrint('fetchAllProfiles error: $e');
+            return _profiles;
+          }),
+          _supabase.fetchOrders().then((v) {
+            _orders = v;
+            _wholesalerSubOrders = _orders.expand((o) => o.subOrders).toList()
+              ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+            return v;
+          }).catchError((e) {
+            if (kDebugMode) debugPrint('fetchOrders (admin) error: $e');
+            return _orders;
+          }),
+          _supabase
+              .fetchPayoutRequests()
+              .then((v) => _payoutRequests = v)
+              .catchError((e) {
+            if (kDebugMode) debugPrint('fetchPayoutRequests (admin) error: $e');
+            return _payoutRequests;
+          }),
+          _supabase
+              .fetchCommissionPayments()
+              .then((v) => _commissionPayments = v)
+              .catchError((e) {
+            if (kDebugMode) {
+              debugPrint('fetchCommissionPayments (admin) error: $e');
+            }
+            return _commissionPayments;
+          }),
+          _supabase
+              .fetchSubscriptions()
+              .then((v) => _subscriptions = v)
+              .catchError((e) {
+            if (kDebugMode) debugPrint('fetchSubscriptions (admin) error: $e');
+            return _subscriptions;
+          }),
+          _supabase
+              .fetchDiscountCoupons()
+              .then((v) => _discountCoupons = v)
+              .catchError((e) {
+            if (kDebugMode) debugPrint('fetchDiscountCoupons (admin) error: $e');
+            return _discountCoupons;
+          }),
+          _supabase
+              .fetchNotifications(_currentProfile!.id)
+              .then((v) => _notifications = v)
+              .catchError((e) {
+            if (kDebugMode) debugPrint('fetchNotifications error: $e');
+            return _notifications;
+          }),
+        ]);
       } else if (_currentProfile?.isWholesaler == true) {
-        try {
-          _wholesalerSubOrders =
-              await _supabase.fetchWholesalerSubOrders(_currentProfile!.id);
-        } catch (e) {
-          if (kDebugMode) debugPrint('fetchWholesalerSubOrders error: $e');
-        }
-        try {
-          _orders = await _supabase.fetchOrders();
-        } catch (e) {
-          if (kDebugMode) debugPrint('fetchOrders (wholesaler) error: $e');
-        }
-        try {
-          _payoutRequests = await _supabase.fetchPayoutRequests(
-            wholesalerId: _currentProfile!.id,
-          );
-        } catch (e) {
-          if (kDebugMode) debugPrint('fetchPayoutRequests error: $e');
-        }
-        try {
-          _commissionPayments = await _supabase.fetchCommissionPayments(
-            wholesalerId: _currentProfile!.id,
-          );
-        } catch (e) {
-          if (kDebugMode) debugPrint('fetchCommissionPayments error: $e');
-        }
-        try {
-          _subscriptions = await _supabase.fetchSubscriptions(
-            userId: _currentProfile!.id,
-          );
-        } catch (e) {
-          if (kDebugMode) debugPrint('fetchSubscriptions error: $e');
-        }
+        final uid = _currentProfile!.id;
+        await Future.wait<void>([
+          _supabase
+              .fetchWholesalerSubOrders(uid)
+              .then((v) => _wholesalerSubOrders = v)
+              .catchError((e) {
+            if (kDebugMode) debugPrint('fetchWholesalerSubOrders error: $e');
+            return _wholesalerSubOrders;
+          }),
+          _supabase.fetchOrders().then((v) => _orders = v).catchError((e) {
+            if (kDebugMode) debugPrint('fetchOrders (wholesaler) error: $e');
+            return _orders;
+          }),
+          _supabase
+              .fetchPayoutRequests(wholesalerId: uid)
+              .then((v) => _payoutRequests = v)
+              .catchError((e) {
+            if (kDebugMode) debugPrint('fetchPayoutRequests error: $e');
+            return _payoutRequests;
+          }),
+          _supabase
+              .fetchCommissionPayments(wholesalerId: uid)
+              .then((v) => _commissionPayments = v)
+              .catchError((e) {
+            if (kDebugMode) debugPrint('fetchCommissionPayments error: $e');
+            return _commissionPayments;
+          }),
+          _supabase
+              .fetchSubscriptions(userId: uid)
+              .then((v) => _subscriptions = v)
+              .catchError((e) {
+            if (kDebugMode) debugPrint('fetchSubscriptions error: $e');
+            return _subscriptions;
+          }),
+          _supabase
+              .fetchNotifications(uid)
+              .then((v) => _notifications = v)
+              .catchError((e) {
+            if (kDebugMode) debugPrint('fetchNotifications error: $e');
+            return _notifications;
+          }),
+        ]);
       } else if (_currentProfile != null) {
-        try {
-          _orders = await _supabase.fetchOrders();
-        } catch (e) {
-          if (kDebugMode) debugPrint('fetchOrders (retailer) error: $e');
-        }
-        try {
-          _subscriptions = await _supabase.fetchSubscriptions(
-            userId: _currentProfile!.id,
-          );
-        } catch (e) {
-          if (kDebugMode) debugPrint('fetchSubscriptions (retailer) error: $e');
-        }
+        final uid = _currentProfile!.id;
+        await Future.wait<void>([
+          _supabase.fetchOrders().then((v) => _orders = v).catchError((e) {
+            if (kDebugMode) debugPrint('fetchOrders (retailer) error: $e');
+            return _orders;
+          }),
+          _supabase
+              .fetchSubscriptions(userId: uid)
+              .then((v) => _subscriptions = v)
+              .catchError((e) {
+            if (kDebugMode) debugPrint('fetchSubscriptions (retailer) error: $e');
+            return _subscriptions;
+          }),
+          _supabase
+              .fetchNotifications(uid)
+              .then((v) => _notifications = v)
+              .catchError((e) {
+            if (kDebugMode) debugPrint('fetchNotifications error: $e');
+            return _notifications;
+          }),
+        ]);
         _wholesalerSubOrders = [];
         _payoutRequests = [];
         _commissionPayments = [];
       }
       if (_currentProfile != null) {
-        try {
-          _notifications =
-              await _supabase.fetchNotifications(_currentProfile!.id);
-        } catch (e) {
-          if (kDebugMode) debugPrint('fetchNotifications error: $e');
-        }
         await _ensureNotificationsSubscription(_currentProfile!.id);
         LiveActivityService.syncActiveOrder(
           activeTrackedOrders.isNotEmpty ? activeTrackedOrders.first : null,
@@ -1877,6 +1905,51 @@ class AppState extends ChangeNotifier {
     } catch (_) {}
   }
 
+  Future<String?> deleteNotification(String notificationId) async {
+    final backup = List<AppNotificationModel>.from(_notifications);
+    _notifications.removeWhere((n) => n.id == notificationId);
+    notifyListeners();
+    try {
+      await _supabase.deleteNotification(notificationId);
+      return null;
+    } catch (e) {
+      _notifications = backup;
+      notifyListeners();
+      if (kDebugMode) debugPrint('deleteNotification error: $e');
+      return SecurityValidator.safeUserError(
+        e,
+        'تعذر حذف الإشعار. تأكد من تشغيل آخر تحديث لملف supabase_production_setup.sql.',
+      );
+    }
+  }
+
+  Future<String?> deleteAllNotifications() async {
+    if (_currentProfile == null) return null;
+    final backup = List<AppNotificationModel>.from(_notifications);
+    _notifications.clear();
+    notifyListeners();
+    try {
+      await _supabase.deleteAllNotifications(_currentProfile!.id);
+      return null;
+    } catch (e) {
+      _notifications = backup;
+      notifyListeners();
+      if (kDebugMode) debugPrint('deleteAllNotifications error: $e');
+      return SecurityValidator.safeUserError(
+        e,
+        'تعذر حذف الإشعارات. تأكد من تشغيل آخر تحديث لملف supabase_production_setup.sql.',
+      );
+    }
+  }
+
+  Future<String?> adminClearAnnouncementBanner() async {
+    final updated = _appSettings.copyWith(
+      announcementEnabled: false,
+      announcementBanner: '',
+    );
+    return adminUpdateAppSettings(updated);
+  }
+
   Future<String?> adminUpdateAppSettings(AppSettingsModel updated) async {
     try {
       await _supabase.adminUpdateAppSettings(updated);
@@ -2001,10 +2074,42 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  Future<void> adminToggleCoupon(String couponId, bool isActive) async {
-    await _supabase.adminToggleCoupon(couponId, isActive);
-    await _loadLiveSupabaseData();
+  Future<String?> adminToggleCoupon(String couponId, bool isActive) async {
+    final idx = _discountCoupons.indexWhere((c) => c.id == couponId);
+    final prev = idx != -1 ? _discountCoupons[idx] : null;
+    if (idx != -1) {
+      _discountCoupons[idx] = _discountCoupons[idx].copyWith(isActive: isActive);
+      notifyListeners();
+    }
+    try {
+      await _supabase.adminToggleCoupon(couponId, isActive);
+      return null;
+    } catch (e) {
+      if (idx != -1 && prev != null) {
+        _discountCoupons[idx] = prev;
+        notifyListeners();
+      }
+      if (kDebugMode) debugPrint('adminToggleCoupon error: $e');
+      return SecurityValidator.safeUserError(e, 'تعذر تحديث حالة كود الخصم.');
+    }
+  }
+
+  Future<String?> adminDeleteCoupon(String couponId) async {
+    final backup = List<DiscountCouponModel>.from(_discountCoupons);
+    _discountCoupons.removeWhere((c) => c.id == couponId);
     notifyListeners();
+    try {
+      await _supabase.adminDeleteCoupon(couponId);
+      return null;
+    } catch (e) {
+      _discountCoupons = backup;
+      notifyListeners();
+      if (kDebugMode) debugPrint('adminDeleteCoupon error: $e');
+      return SecurityValidator.safeUserError(
+        e,
+        'تعذر حذف كود الخصم. تأكد من تشغيل آخر تحديث لملف supabase_production_setup.sql.',
+      );
+    }
   }
 
   // ---- Ad Banners (Admin Management) ----

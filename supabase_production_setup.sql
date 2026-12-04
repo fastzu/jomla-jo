@@ -1941,6 +1941,23 @@ $$;
 revoke all on function public.admin_toggle_coupon(uuid, boolean) from public;
 grant execute on function public.admin_toggle_coupon(uuid, boolean) to authenticated;
 
+create or replace function public.admin_delete_coupon(p_coupon_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if not public.is_admin() then
+    raise exception 'Admin privileges required';
+  end if;
+  delete from public.discount_coupons where id = p_coupon_id;
+end;
+$$;
+
+revoke all on function public.admin_delete_coupon(uuid) from public;
+grant execute on function public.admin_delete_coupon(uuid) to authenticated;
+
 create or replace function public.validate_discount_coupon(
   p_code text,
   p_subtotal numeric,
@@ -2106,7 +2123,7 @@ grant select on public.commission_payments to authenticated;
 grant select on public.user_subscriptions to authenticated;
 grant select on public.app_settings to anon, authenticated;
 grant select on public.ad_banners to anon, authenticated;
-grant select, update on public.notifications to authenticated;
+grant select, update, delete on public.notifications to authenticated;
 grant select on public.discount_coupons to authenticated;
 
 -- Profiles
@@ -2262,6 +2279,7 @@ using (is_active = true or public.is_admin());
 
 drop policy if exists "Notifications own read" on public.notifications;
 drop policy if exists "Notifications own update" on public.notifications;
+drop policy if exists "Notifications own delete" on public.notifications;
 create policy "Notifications own read"
 on public.notifications for select
 using (auth.uid() = user_id or public.is_admin());
@@ -2269,6 +2287,9 @@ create policy "Notifications own update"
 on public.notifications for update
 using (auth.uid() = user_id)
 with check (auth.uid() = user_id);
+create policy "Notifications own delete"
+on public.notifications for delete
+using (auth.uid() = user_id or public.is_admin());
 
 drop policy if exists "Coupons admin read" on public.discount_coupons;
 create policy "Coupons admin read"

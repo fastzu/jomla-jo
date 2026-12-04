@@ -1589,7 +1589,34 @@ class _AdminCampaignsAndDiscountsTabState
                             ),
                             Switch(
                               value: c.isActive,
-                              onChanged: (v) => state.adminToggleCoupon(c.id, v),
+                              onChanged: (v) async {
+                                final err =
+                                    await state.adminToggleCoupon(c.id, v);
+                                if (!context.mounted) return;
+                                if (err != null) {
+                                  JomlaToast.error(context, err);
+                                }
+                              },
+                            ),
+                            IconButton(
+                              tooltip: 'حذف كود الخصم',
+                              icon: const Icon(
+                                Icons.delete_outline_rounded,
+                                color: JomlaColors.danger,
+                              ),
+                              onPressed: () async {
+                                final err =
+                                    await state.adminDeleteCoupon(c.id);
+                                if (!context.mounted) return;
+                                if (err != null) {
+                                  JomlaToast.error(context, err);
+                                } else {
+                                  JomlaToast.success(
+                                    context,
+                                    'تم حذف كود الخصم (${c.code}) بنجاح.',
+                                  );
+                                }
+                              },
                             ),
                           ],
                         ),

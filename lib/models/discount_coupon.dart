@@ -131,4 +131,26 @@ class DiscountCouponModel {
           : DateTime.now(),
     );
   }
+
+  DiscountCouponModel copyWith({bool? isActive}) {
+    return DiscountCouponModel(
+      id: id,
+      code: code,
+      title: title,
+      discountType: discountType,
+      discountValue: discountValue,
+      minOrderAmount: minOrderAmount,
+      maxUses: maxUses,
+      usedCount: usedCount,
+      targetRole: targetRole,
+      targetCity: targetCity,
+      targetCategoryId: targetCategoryId,
+      targetUserIds: targetUserIds,
+      registeredFrom: registeredFrom,
+      registeredTo: registeredTo,
+      expiresAt: expiresAt,
+      isActive: isActive ?? this.isActive,
+      createdAt: createdAt,
+    );
+  }
 }

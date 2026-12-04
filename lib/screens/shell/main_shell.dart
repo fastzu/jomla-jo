@@ -29,6 +29,7 @@ class MainShell extends StatefulWidget {
 
 class _MainShellState extends State<MainShell> {
   int _selectedIndex = 0;
+  String? _dismissedAnnouncementText;
 
   @override
   void initState() {
@@ -938,29 +939,73 @@ class _MainShellState extends State<MainShell> {
                   child: Column(
                     children: [
                       if (state.appSettings.announcementEnabled &&
-                          state.appSettings.announcementBanner.isNotEmpty)
+                          state.appSettings.announcementBanner.isNotEmpty &&
+                          _dismissedAnnouncementText !=
+                              state.appSettings.announcementBanner)
                         Container(
                           width: double.infinity,
                           padding: const EdgeInsets.symmetric(
                             horizontal: 14,
-                            vertical: 8,
+                            vertical: 6,
                           ),
                           color: JomlaColors.navyDark,
                           child: Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
                             children: [
-                              const Icon(Icons.campaign_rounded,
-                                  color: Colors.amberAccent, size: 18),
-                              const SizedBox(width: 8),
-                              Flexible(
-                                child: Text(
-                                  state.appSettings.announcementBanner,
-                                  textAlign: TextAlign.center,
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w700,
-                                  ),
+                              const SizedBox(width: 28),
+                              Expanded(
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    const Icon(Icons.campaign_rounded,
+                                        color: Colors.amberAccent, size: 18),
+                                    const SizedBox(width: 8),
+                                    Flexible(
+                                      child: Text(
+                                        state.appSettings.announcementBanner,
+                                        textAlign: TextAlign.center,
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              IconButton(
+                                tooltip: state.isAdmin
+                                    ? 'حذف وإخفاء شريط الإعلان للجميع'
+                                    : 'إغلاق الإعلان',
+                                visualDensity: VisualDensity.compact,
+                                constraints: const BoxConstraints(),
+                                padding: const EdgeInsets.all(4),
+                                onPressed: () async {
+                                  if (state.isAdmin) {
+                                    final err = await state
+                                        .adminClearAnnouncementBanner();
+                                    if (!context.mounted) return;
+                                    if (err != null) {
+                                      JomlaToast.error(context, err);
+                                    } else {
+                                      JomlaToast.success(
+                                        context,
+                                        'تم إخفاء وحذف شريط الإعلان العلوي للجميع ✓',
+                                      );
+                                    }
+                                  } else {
+                                    setState(() {
+                                      _dismissedAnnouncementText =
+                                          state.appSettings.announcementBanner;
+                                    });
+                                  }
+                                },
+                                icon: Icon(
+                                  state.isAdmin
+                                      ? Icons.delete_outline_rounded
+                                      : Icons.close_rounded,
+                                  color: Colors.white70,
+                                  size: 18,
                                 ),
                               ),
                             ],

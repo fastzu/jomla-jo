@@ -23,7 +23,24 @@ class NotificationsScreen extends StatelessWidget {
             TextButton.icon(
               onPressed: () => state.markAllNotificationsRead(),
               icon: const Icon(Icons.done_all_rounded, size: 18),
-              label: const Text('تحديد الكل كمقروء'),
+              label: const Text('قراءة الكل'),
+            ),
+          if (items.isNotEmpty)
+            IconButton(
+              tooltip: 'حذف جميع الإشعارات',
+              onPressed: () async {
+                final err = await state.deleteAllNotifications();
+                if (!context.mounted) return;
+                if (err != null) {
+                  JomlaToast.error(context, err);
+                } else {
+                  JomlaToast.success(context, 'تم حذف جميع الإشعارات بنجاح.');
+                }
+              },
+              icon: const Icon(
+                Icons.delete_sweep_rounded,
+                color: JomlaColors.danger,
+              ),
             ),
         ],
       ),
@@ -130,11 +147,34 @@ class NotificationsScreen extends StatelessWidget {
                                       Container(
                                         width: 9,
                                         height: 9,
+                                        margin: const EdgeInsets.only(left: 6),
                                         decoration: BoxDecoration(
                                           color: color,
                                           shape: BoxShape.circle,
                                         ),
                                       ),
+                                    IconButton(
+                                      tooltip: 'حذف الإشعار',
+                                      visualDensity: VisualDensity.compact,
+                                      constraints: const BoxConstraints(),
+                                      padding: const EdgeInsets.all(4),
+                                      onPressed: () async {
+                                        final err = await state
+                                            .deleteNotification(n.id);
+                                        if (!context.mounted) return;
+                                        if (err != null) {
+                                          JomlaToast.error(context, err);
+                                        } else {
+                                          JomlaToast.info(
+                                              context, 'تم حذف الإشعار.');
+                                        }
+                                      },
+                                      icon: const Icon(
+                                        Icons.delete_outline_rounded,
+                                        size: 19,
+                                        color: JomlaColors.danger,
+                                      ),
+                                    ),
                                   ],
                                 ),
                                 const SizedBox(height: 4),

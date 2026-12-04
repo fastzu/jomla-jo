@@ -959,6 +959,14 @@ class SupabaseService {
         .eq('is_read', false);
   }
 
+  Future<void> deleteNotification(String notificationId) async {
+    await _client.from('notifications').delete().eq('id', notificationId);
+  }
+
+  Future<void> deleteAllNotifications(String userId) async {
+    await _client.from('notifications').delete().eq('user_id', userId);
+  }
+
   Future<int> adminSendTargetedNotification({
     required String title,
     required String body,
@@ -1085,6 +1093,13 @@ class SupabaseService {
         'p_coupon_id': couponId,
         'p_is_active': isActive,
       },
+    );
+  }
+
+  Future<void> adminDeleteCoupon(String couponId) async {
+    await _client.rpc(
+      'admin_delete_coupon',
+      params: {'p_coupon_id': couponId},
     );
   }
 
